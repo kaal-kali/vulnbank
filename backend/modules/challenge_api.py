@@ -121,6 +121,19 @@ def unlock_hint(req, id):
     return {"hints_used": used, "unlocked_hints": hints[:used], "remaining": len(hints) - used}
 
 
+# ------------------------------------------------------------------ complete solution
+@route("GET", "/api/challenges/<id>/solution", "Full step-by-step solution for a lab (student 'View Complete Solution')", tag="academy")
+def challenge_solution(req, id):
+    c = challenges.BY_ID.get(id)
+    if not c:
+        raise HTTPError(404, "Unknown challenge")
+    student = student_name(req)
+    # record that the solution was viewed (for instructor insight) but NEVER mark solved
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (student, id, "solution_viewed", "viewed complete solution", now()))
+    return {"id": id, "title": c["title"], "owasp": c["owasp"], "solution": challenges.build_solution(c)}
+
+
 # ------------------------------------------------------------------ flag submission (server-side validated)
 @route("POST", "/api/challenges/<id>/submit", "Submit a flag / answer for server-side validation", tag="academy",
        body={"flag": "FLAG{...}"})

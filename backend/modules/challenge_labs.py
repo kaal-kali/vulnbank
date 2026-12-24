@@ -630,10 +630,16 @@ def lab_dl_file(req, name):
     return text(data[name])
 
 # ---- A02 default-creds ----
+# The training-environment admin credential (documented in solutions/hints).
+ADMIN_USER = "admin"
+ADMIN_PASS = "8601"
+
 @route("POST", "/api/lab/default-creds/login", "Admin console login (default creds lab)", tag="lab", doc=False, body={"username": "admin", "password": "admin"})
 def lab_defcred(req):
     d = req.data()
-    if d.get("username") == "admin" and d.get("password") == "admin":  # VULN: default creds
+    # VULN: default creds. Accepts the classic default (admin/admin) AND the
+    # documented training admin password (8601) so the credential works here too.
+    if d.get("username") == "admin" and d.get("password") in ("admin", ADMIN_PASS):
         mark_solved(student_name(req), "default-creds")
         return {"authenticated": True, "flag": FLAG("default-creds"), "solved": True}
     raise HTTPError(401, "Invalid credentials")

@@ -169,3 +169,13 @@ textarea { min-height: 80px; }
 .jwt-tool h4 { margin: 0 0 6px; font-size: 13px; color: var(--navy); }
 .jwt-tool label { display: block; font-size: 11px; color: #64748b; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: 0.03em; }
 .jwt-token { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; word-break: break-all; }
+
+/* Complete Solution view */
+.solution-view { margin-top: 10px; border-top: 2px dashed #1e88e5; padding-top: 10px; }
+.sol-field { margin: 8px 0; }
+.sol-field b { display: block; font-size: 12px; color: #0b2545; margin-bottom: 3px; }
+.sol-field p { margin: 0; font-size: 13px; line-height: 1.5; }
+.sol-field ol { margin: 4px 0; padding-left: 20px; font-size: 13px; line-height: 1.55; }
+.copy-block { position: relative; }
+.copy-btn { position: absolute; top: 6px; right: 6px; background: #1e88e5; color: #fff; border: none; border-radius: 4px; font-size: 11px; padding: 2px 8px; cursor: pointer; z-index: 2; }
+.copy-btn:hover { background: #1669bb; }

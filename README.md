@@ -109,6 +109,10 @@ vulnbank/
   directly only when running outside Docker; inside Compose it is isolated,
   matching the SSRF scenario's intent).
 - Full findings list: [`docs/VULNERABILITY_MAPPING.md`](docs/VULNERABILITY_MAPPING.md).
+- **PDF version of all walkthroughs** (mapping, checklist, Burp guide,
+  remediation, instructor notes in one 83-page file):
+  [`docs/pdf/VulnBank_Vulnerability_Walkthrough.pdf`](docs/pdf/VulnBank_Vulnerability_Walkthrough.pdf).
+  Regenerate after editing any doc with `python3 tools/md_to_pdf.py`.
 - Step-by-step exploitation for every finding (instructor-only):
   [`instructor/INSTRUCTOR_WALKTHROUGH.md`](instructor/INSTRUCTOR_WALKTHROUGH.md).
 

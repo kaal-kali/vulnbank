@@ -16,6 +16,7 @@ MODULE_NAMES = [
     "core_auth", "core_banking", "core_content",
     "a01_access", "a02_misconfig", "a03_supply_chain", "a04_crypto", "a05_injection",
     "a06_design", "a08_integrity", "a09_logging", "a10_exceptions",
+    "challenge_api", "challenge_labs",
 ]
 for _m in MODULE_NAMES:
     importlib.import_module(f".modules.{_m}", __package__)

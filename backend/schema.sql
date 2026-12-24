@@ -135,4 +135,41 @@ CREATE TABLE installed_packages (
 CREATE TABLE lab_findings (
   vuln_id TEXT PRIMARY KEY,
   found_at TEXT
+);
+CREATE TABLE challenge_progress (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student TEXT NOT NULL,
+  challenge_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'in_progress',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  hints_used INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  completed_at TEXT
+);
+CREATE TABLE challenge_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student TEXT,
+  challenge_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT
+);
+CREATE TABLE challenge_tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student TEXT NOT NULL,
+  subject TEXT,
+  message TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  fired INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT
+);
+CREATE TABLE challenge_users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  challenge_id TEXT NOT NULL,
+  username TEXT NOT NULL,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  secret_note TEXT,
+  balance NUMERIC(14,2) NOT NULL DEFAULT 0
 )

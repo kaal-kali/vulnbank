@@ -21,7 +21,7 @@ const files = [
   "js/pages/auth.js", "js/pages/dashboard.js", "js/pages/accounts.js", "js/pages/transfers.js",
   "js/pages/transactions.js", "js/pages/beneficiaries.js", "js/pages/profile.js", "js/pages/documents.js",
   "js/pages/support.js", "js/pages/admin.js", "js/pages/labtools.js", "js/pages/apidocs.js", "js/pages/vulnindex.js",
-  "js/pages/owasp.js",
+  "js/pages/owasp.js", "js/pages/academy.js",
 ];
 const ctx = vm.createContext(global);
 for (const f of files) vm.runInContext(fs.readFileSync(path.join(FRONTEND, f), "utf8"), ctx, { filename: f });
@@ -112,6 +112,32 @@ async function main() {
     typeof coupon.successes === "number" && coupon.successes >= 1 &&
     brute.attempts.some((a) => a.cracked);
   if (!ok) { console.error("LIVE LAB TEST FAILED: one or more labs did not demonstrate the vuln"); process.exit(1); }
+
+  // 7. Academy hands-on flow through the real Academy module + backend
+  global.Academy.setStudentName("live-tester@lab");
+  const cat = await global.Academy.api("GET", "/api/challenges");
+  console.log("ACADEMY catalogue:", (cat.data.challenges || []).length, "challenges,", (cat.data.categories || []).length, "categories");
+
+  // perform the real SQLi auth-bypass exploit, then confirm the SERVER marks it solved
+  const exploit = await global.Academy.api("POST", "/api/lab/sqli-auth-bypass/login", { username: "administrator'--", password: "x" });
+  const detail = await global.Academy.api("GET", "/api/challenges/sqli-auth-bypass");
+  console.log("ACADEMY auto-verify (SQLi bypass) -> lab", exploit.status, "status:", detail.data.status, "flag issued:", !!exploit.data.flag);
+
+  // submit-flag flow (SSTI): recover flag from the lab, submit via /submit
+  const sstiRender = await global.Academy.api("POST", "/api/lab/ssti-greeting/render", { template: "{{ secret }}" });
+  const flag = (sstiRender.data.rendered || "").match(/FLAG\{[^}]+\}/);
+  const submit = await global.Academy.api("POST", "/api/challenges/ssti-greeting/submit", { flag: flag ? flag[0] : "x" });
+  console.log("ACADEMY submit-flag (SSTI) -> correct:", submit.data.correct, "score:", submit.data.score);
+
+  // student mode must NOT expose the solution; instructor mode must
+  const asStudent = await global.Academy.api("GET", "/api/challenges/sqli-auth-bypass");
+  global.Academy.setInstructorKey("instructor-demo-key");
+  const asInstr = await global.Academy.api("GET", "/api/challenges/sqli-auth-bypass");
+  const modeOk = !asStudent.data.solution && !!asInstr.data.solution && !!asInstr.data.flag;
+  console.log("ACADEMY mode separation ok:", modeOk);
+
+  const academyOk = detail.data.status === "solved" && exploit.data.flag && submit.data.correct === true && modeOk;
+  if (!academyOk) { console.error("ACADEMY LIVE TEST FAILED"); process.exit(1); }
 
   console.log("LIVE FLOW TEST PASSED");
 }

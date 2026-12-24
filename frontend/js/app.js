@@ -17,6 +17,7 @@ const NAV = [
   { path: "/api-docs", label: "API Docs", icon: "\u2261" },
   { path: "/vulnerabilities", label: "Vulnerability Index", icon: "\u26A0" },
   { path: "/owasp", label: "OWASP Top 10 Portal", icon: "\u2691" },
+  { path: "/academy", label: "Hands-On Labs (Academy)", icon: "\u2694" },
 ];
 
 function Sidebar(props) {
@@ -69,6 +70,17 @@ function App() {
     return h("div", { className: "app-shell owasp-shell" },
       h(OwaspSidebar, { active }),
       h("div", { className: "main-area" }, h("main", { className: "content" }, owaspPage)));
+  }
+
+  // VulnBank Academy: hands-on challenge workspaces. Own layout + OWASP sidebar.
+  if (segs[0] === "academy") {
+    let page, active = "academy";
+    if (segs[1] === "instructor") { page = h(InstructorDashboard, {}); }
+    else if (segs[1]) { page = h(ChallengeWorkspace, { id: segs[1] }); }
+    else { page = h(AcademyHome, {}); }
+    return h("div", { className: "app-shell owasp-shell" },
+      h(OwaspSidebar, { active }),
+      h("div", { className: "main-area" }, h("main", { className: "content" }, page)));
   }
 
   if (!authed && !["login", "register", "forgot"].includes(segs[0])) {

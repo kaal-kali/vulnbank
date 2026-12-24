@@ -144,6 +144,10 @@ function OwaspSidebar(props) {
     h("div", { className: "brand" }, h("span", { className: "brand-mark" }, "VB"), h("span", null, "OWASP 2025")),
     h("a", { href: "#/owasp", className: "owasp-nav-link" + (props.active === "home" ? " active" : "") },
       h("span", { className: "nav-icon" }, "\u2302"), "Dashboard"),
+    h("a", { href: "#/academy", className: "owasp-nav-link" + (props.active === "academy" ? " active" : "") },
+      h("span", { className: "nav-icon" }, "\u2691"), "Hands-On Labs"),
+    h("a", { href: "#/academy/instructor", className: "owasp-nav-link" },
+      h("span", { className: "nav-icon" }, "\u2699"), "Instructor Dashboard"),
     h("div", { className: "owasp-nav-section" }, "Top 10 Categories"),
     cats.map((c) => h("a", {
       key: c.id, href: "#/owasp/" + c.slug,

@@ -7,7 +7,8 @@ from .security import md5, now
 
 TABLES = ["users", "user_sensitive", "accounts", "transactions", "beneficiaries", "documents", "support_tickets",
           "sessions", "reset_tokens", "audit_logs", "coupons", "coupon_redemptions", "loans", "payment_batches",
-          "app_config", "webhook_events", "installed_packages", "lab_findings"]
+          "app_config", "webhook_events", "installed_packages", "lab_findings",
+          "challenge_progress", "challenge_events", "challenge_tickets", "challenge_users"]
 
 # id order matters: admin is id 1 so classic SQLi ("' OR 1=1--") lands on the admin.
 USERS = [
@@ -108,9 +109,30 @@ def reset():
     for k, v in CONFIG_DEFAULTS.items():
         db.ex("INSERT INTO app_config (name,value) VALUES (?,?)", (k, v))
     db.ex("INSERT INTO audit_logs (ts,actor,action,detail) VALUES (?,?,?,?)", (t, "system", "lab_reset", "Lab database reset"))
+    seed_challenge_users(t)
     if db.IS_PG:  # explicit ids were inserted; advance the SERIAL sequences
         for tbl in ("users", "accounts", "transactions"):
             db.q(f"SELECT setval(pg_get_serial_sequence('{tbl}','id'), (SELECT MAX(id) FROM {tbl}))")
+
+
+# Isolated users that live ONLY inside challenge endpoints, so exploiting a lab
+# never touches the main banking data. secret_note holds the per-challenge marker
+# the server-side validator looks for when a hidden record is successfully pulled.
+CHALLENGE_USERS = [
+    # challenge_id, username, password, role, secret_note, balance
+    ("sqli-auth-bypass", "administrator", "S3cr3t-Adm1n-pw!", "admin", "admin console access", 0),
+    ("sqli-auth-bypass", "wiener", "peter", "user", "regular customer", 0),
+    ("sqli-hidden-records", "carlos", "montoya", "user", "FLAG{sqli_hidden_rec_7a1c}", 48211.55),
+    ("sqli-hidden-records", "wiener", "peter", "user", "nothing to see", 100.0),
+    ("sqli-blind", "administrator", "blind-pw-9931", "admin", "FLAG{blind_sqli_b00lean}", 0),
+    ("nosql-auth-bypass", "admin", "n0sql-admin-pw", "admin", "FLAG{nosql_auth_bypass}", 0),
+]
+
+
+def seed_challenge_users(t):
+    for cid, u, pw, role, note, bal in CHALLENGE_USERS:
+        db.ex("INSERT INTO challenge_users (challenge_id,username,password,role,secret_note,balance) VALUES (?,?,?,?,?,?)",
+              (cid, u, pw, role, note, bal))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ const files = [
   "js/pages/auth.js", "js/pages/dashboard.js", "js/pages/accounts.js", "js/pages/transfers.js",
   "js/pages/transactions.js", "js/pages/beneficiaries.js", "js/pages/profile.js", "js/pages/documents.js",
   "js/pages/support.js", "js/pages/admin.js", "js/pages/labtools.js", "js/pages/apidocs.js", "js/pages/vulnindex.js",
-  "js/pages/owasp.js",
+  "js/pages/owasp.js", "js/pages/academy.js",
 ];
 
 const ctx = vm.createContext(global);
@@ -86,5 +86,10 @@ for (const c of global.OWASP_CATEGORIES) {
     tryRender("OwaspDetailPage " + v.id, () => h(global.OwaspDetailPage, { cat: c.slug, vuln: v.slug }));
   }
 }
+
+// Academy pages
+tryRender("AcademyHome", () => h(global.AcademyHome, {}));
+tryRender("ChallengeWorkspace", () => h(global.ChallengeWorkspace, { id: "sqli-auth-bypass" }));
+tryRender("InstructorDashboard", () => h(global.InstructorDashboard, {}));
 
 console.log("SMOKE TEST PASSED");

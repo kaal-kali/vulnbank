@@ -80,6 +80,7 @@ function install() {
     };
   })();
   global.location = { hash: "" };
+  global.prompt = () => null;
   global.__listeners = {};
   global.addEventListener = (ev, fn) => (global.__listeners[ev] = global.__listeners[ev] || []).push(fn);
   global.removeEventListener = (ev, fn) => { if (global.__listeners[ev]) global.__listeners[ev] = global.__listeners[ev].filter((f) => f !== fn); };

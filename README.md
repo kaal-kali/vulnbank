@@ -10,6 +10,15 @@ testers practice against a realistic, full-stack target that deliberately
 implements every category of the **OWASP Top 10:2025**, each with several
 independent, working vulnerabilities (not just a static description page).
 
+It ships with an **interactive OWASP Top 10 portal** at `#/owasp`: a persistent
+left sidebar listing all 10 categories, a dashboard (category counts, lab
+progress, global search), one page per category, and a detail page per
+vulnerability with a full 13-section walkthrough and a **Launch Lab** button
+that runs the exploit against the live app. The catalogue currently covers
+**97 vulnerability scenarios** across the 10 categories (A05 Injection alone
+has 17: SQL classic/blind/error/union/second-order, NoSQL, OS command, LDAP,
+XPath, XXE, SSTI, EL, reflected/stored/DOM XSS, HTML, ORM, header/CRLF).
+
 - **Backend:** Python 3, standard library only (no Flask/Django — see
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for why and how), SQLite by
   default or PostgreSQL via Docker Compose.

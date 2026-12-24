@@ -267,3 +267,52 @@ def nosql_find(query):
         if ok:
             out.append(doc)
     return out
+
+
+# ------------------------------------------------------------------ XPath (simulated employee directory)
+# A small XML document plus a deliberately lenient XPath-ish evaluator. Like the
+# LDAP simulator, it re-creates classic injection behaviour (the ' or '1'='1
+# predicate bypass) over fixed in-memory data without a real XPath engine.
+XPATH_EMPLOYEES = [
+    {"user": "hr-admin", "pass": "XpathAdmin!7", "role": "admin", "secret": "FLAG{xpath_injection}"},
+    {"user": "alice", "pass": "xpath-alice", "role": "staff", "secret": "none"},
+    {"user": "bob", "pass": "xpath-bob", "role": "staff", "secret": "none"},
+]
+
+
+def _xpath_pred_true(pred, emp):
+    """Evaluate the predicate text from //employee[<pred>]. Supports
+    `@a='v'`, `and`, `or`, and the always-true `'1'='1'` style tautology."""
+    pred = pred.strip()
+    # split on top-level ' or ' / ' and ' (no nesting in the lab payloads)
+    for sep, agg in ((" or ", any), (" and ", all)):
+        if sep in pred:
+            return agg(_xpath_pred_true(part, emp) for part in pred.split(sep))
+    m = re.match(r"@?(\w+)\s*=\s*'([^']*)'", pred)
+    if m:
+        attr, val = m.group(1), m.group(2)
+        if attr == val:          # tautology such as '1'='1'
+            return True
+        return str(emp.get(attr, "")) == val
+    if pred in ("'1'='1'", "1=1", "true()"):
+        return True
+    return False
+
+
+def xpath_query(user, password):
+    """Builds //employee[@user='{user}' and @pass='{password}'] by raw string
+    concatenation (the injectable pattern) and evaluates it."""
+    expr = f"@user='{user}' and @pass='{password}'"
+    return [e for e in XPATH_EMPLOYEES if _xpath_pred_true(expr, e)], expr
+
+
+# ------------------------------------------------------------------ Expression Language (simulated)
+# A tiny, sandboxed EL/OGNL-style evaluator reusing the SSTI AST evaluator so it
+# demonstrates the information-disclosure and arithmetic-oracle lesson of EL
+# injection (e.g. ${7*7}, ${user.role}) without real code execution.
+def el_eval(expr, ctx):
+    import ast as _ast
+    try:
+        return _teval(_ast.parse(expr.strip(), mode="eval").body, ctx)
+    except Exception as e:
+        raise ValueError(f"{type(e).__name__}: {e}")

@@ -16,6 +16,7 @@ const NAV = [
   { path: "/supply-chain", label: "Supply Chain", icon: "\u2699" },
   { path: "/api-docs", label: "API Docs", icon: "\u2261" },
   { path: "/vulnerabilities", label: "Vulnerability Index", icon: "\u26A0" },
+  { path: "/owasp", label: "OWASP Top 10 Portal", icon: "\u2691" },
 ];
 
 function Sidebar(props) {
@@ -56,6 +57,19 @@ function App() {
   const route = useHashRoute();
   const segs = parseRoute(route);
   const authed = !!Api.token();
+
+  // OWASP Top 10 portal: its own layout + persistent category sidebar. Browsable
+  // without the banking-app login gate; the Launch Lab runner authenticates
+  // programmatically when a lab needs a session.
+  if (segs[0] === "owasp") {
+    let owaspPage, active = "home";
+    if (segs[1] && segs[2]) { owaspPage = h(OwaspDetailPage, { cat: segs[1], vuln: segs[2] }); active = segs[1]; }
+    else if (segs[1]) { owaspPage = h(OwaspCategoryPage, { slug: segs[1] }); active = segs[1]; }
+    else { owaspPage = h(OwaspDashboard, {}); active = "home"; }
+    return h("div", { className: "app-shell owasp-shell" },
+      h(OwaspSidebar, { active }),
+      h("div", { className: "main-area" }, h("main", { className: "content" }, owaspPage)));
+  }
 
   if (!authed && !["login", "register", "forgot"].includes(segs[0])) {
     navigate("/login");

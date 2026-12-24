@@ -43,6 +43,8 @@ window.VULN_INDEX = [
   { id: "A04-06", cat: "A04:2025 Cryptographic Failures", name: "Hardcoded AES key", module: "System Configuration", path: "GET /api/crypto/info" },
   { id: "A04-07", cat: "A04:2025 Cryptographic Failures", name: "ECB mode encryption demo", module: "System Configuration", path: "POST /api/crypto/ecb-encrypt" },
   { id: "A04-08", cat: "A04:2025 Cryptographic Failures", name: "Simulated missing certificate validation", module: "System Configuration", path: "GET /api/crypto/tls-config" },
+  { id: "A04-09", cat: "A04:2025 Cryptographic Failures", name: "Insecure random number generation", module: "System Configuration", path: "POST /api/crypto/token-demo" },
+  { id: "A04-10", cat: "A04:2025 Cryptographic Failures", name: "Missing encryption (data at rest)", module: "Profile Management", path: "GET /api/crypto/stored-cards" },
 
   { id: "A05-01", cat: "A05:2025 Injection", name: "SQL Injection (login)", module: "Authentication", path: "POST /api/auth/login" },
   { id: "A05-02", cat: "A05:2025 Injection", name: "SQL Injection (error/union-based search)", module: "Transaction History", path: "GET /api/transactions/search?q=" },
@@ -55,6 +57,12 @@ window.VULN_INDEX = [
   { id: "A05-09", cat: "A05:2025 Injection", name: "Stored XSS / DOM XSS", module: "Beneficiary Management / Guestbook / Support", path: "POST /api/beneficiaries, /guestbook, /dom-demo" },
   { id: "A05-10", cat: "A05:2025 Injection", name: "XXE (simulated parser)", module: "Injection Lab", path: "POST /api/injection/xml/parse" },
   { id: "A05-11", cat: "A05:2025 Injection", name: "ORM Injection", module: "Injection Lab", path: "GET /api/injection/orm/filter" },
+  { id: "A05-12", cat: "A05:2025 Injection", name: "Second-Order SQL Injection", module: "Injection Lab", path: "POST /api/injection/sql/profile-note then GET /api/injection/sql/profile-report" },
+  { id: "A05-13", cat: "A05:2025 Injection", name: "XPath Injection (simulated)", module: "Injection Lab", path: "POST /api/injection/xpath/login" },
+  { id: "A05-14", cat: "A05:2025 Injection", name: "Expression Language Injection", module: "Injection Lab", path: "POST /api/injection/el/evaluate" },
+  { id: "A05-15", cat: "A05:2025 Injection", name: "DOM-based XSS (dedicated lab)", module: "Injection Lab", path: "GET /dom-demo#<payload>" },
+  { id: "A05-16", cat: "A05:2025 Injection", name: "Header / CRLF Injection", module: "Injection Lab", path: "GET /api/injection/header/lang, /api/injection/crlf/redirect" },
+  { id: "A05-17", cat: "A05:2025 Injection", name: "HTML Injection", module: "Injection Lab", path: "GET /api/injection/html/greeting?name=" },
 
   { id: "A06-01", cat: "A06:2025 Insecure Design", name: "Missing transaction limits", module: "Fund Transfers", path: "POST /api/transfers" },
   { id: "A06-02", cat: "A06:2025 Insecure Design", name: "Negative transaction amount handling", module: "Fund Transfers", path: "POST /api/transfers (amount < 0)" },

@@ -77,7 +77,15 @@ frontend/
   js/api.js             fetch wrapper; stores JWT in localStorage (intentionally, see A04/A07)
   js/vuln-data.js        the Vulnerability Index page's data (high-level only, see below)
   js/app.js             hash router + sidebar/topbar shell
-  js/pages/*.js         one file per module (dashboard, accounts, transfers, ... admin, labs)
+  js/pages/*.js         one file per banking module (dashboard, accounts, ... admin, labs)
+  js/owasp-data*.js     the OWASP Top 10:2025 catalogue (10 categories, 97 vulns) that
+                        drives the interactive portal; split across 4 files only to keep
+                        each readable. Each vuln carries the 13-section detail + a `lab`.
+  js/pages/owasp.js     the portal: OwaspSidebar (persistent A01-A10 nav), OwaspDashboard
+                        (counts, lab progress, global search), OwaspCategoryPage,
+                        OwaspDetailPage (13-section template), and executeLab() -- the
+                        "Launch Lab" runner that fires each exploit against the live app
+                        (api / sequence / race / bruteforce / page / external kinds).
 ```
 
 Because classic `<script>` tags share one global scope, every shared value
@@ -88,9 +96,14 @@ was caught and fixed via `tests/frontend_smoke/run.js` during development.
 
 ## Vulnerability Index vs. Instructor Walkthrough
 
-The in-app **Vulnerability Index** (`/#/vulnerabilities`, `frontend/js/pages/vulnindex.js`
-+ `vuln-data.js`) intentionally lists only: an ID, OWASP category, short name,
-module, and endpoint — no reproduction steps, payloads, or impact detail.
+The legacy in-app **Vulnerability Index** (`/#/vulnerabilities`,
+`frontend/js/pages/vulnindex.js` + `vuln-data.js`) lists only: an ID, OWASP
+category, short name, module, and endpoint — no reproduction steps, payloads,
+or impact detail. The newer **OWASP Top 10 portal** (`/#/owasp`,
+`owasp-data*.js` + `pages/owasp.js`) is the interactive counterpart and *does*
+include per-vulnerability walkthroughs and runnable labs, since its whole
+purpose is hands-on practice; the canonical long-form reference remains
+`docs/VULNERABILITY_MAPPING.md`.
 Full technical detail (HTTP requests, expected responses, Burp steps,
 remediation) lives in `docs/VULNERABILITY_MAPPING.md` and
 `instructor/INSTRUCTOR_WALKTHROUGH.md`, matching the requirement that the

@@ -6,9 +6,9 @@ import time
 import xml.etree.ElementTree as ET
 
 from .. import db
-from ..framework import HTTPError, html, jr, route, text
-from ..security import auth, md5
-from ..simulators import ldap_search, nosql_find, render_template, sim_shell
+from ..framework import HTTPError, Response, html, jr, route, text
+from ..security import auth, md5, now
+from ..simulators import el_eval, ldap_search, nosql_find, render_template, sim_shell, xpath_query
 
 
 # ------------------------------------------------------------------ SQL injection (dedicated playground)
@@ -172,3 +172,110 @@ def dom_demo(req):
   document.getElementById('out').innerHTML = "Statement note: " + decodeURIComponent(location.hash.slice(1));
 </script>
 </body></html>""")
+
+
+# ------------------------------------------------------------------ dedicated reflected-XSS JSON lab (A05-08)
+@route("GET", "/api/injection/xss/reflect", "Reflected XSS lab (echoes input unescaped into HTML)", tag="injection")
+def xss_reflect(req):
+    term = req.query.get("q", "")
+    # VULN[A05-08] the query value is reflected into an HTML fragment without encoding
+    return Response(f"<div class='search-result'>You searched for: {term}</div>", 200, "text/html; charset=utf-8")
+
+
+# ------------------------------------------------------------------ Second-order SQL injection (A05-12)
+@route("POST", "/api/injection/sql/profile-note", "Save a profile note (stored for later unsafe use)", tag="injection",
+       body={"note": "my note"})
+def sql_second_order_save(req):
+    u = auth(req)
+    note = req.data().get("note", "")
+    # The note is stored safely via a parameterised INSERT...
+    db.ex("UPDATE users SET address=? WHERE id=?", (note, u["id"]))
+    return {"saved": True, "note": note}
+
+
+@route("GET", "/api/injection/sql/profile-report", "Generate a report using the stored note (2nd-order SQLi)", tag="injection")
+def sql_second_order_use(req):
+    u = auth(req)
+    row = db.one("SELECT address FROM users WHERE id=?", (u["id"],))
+    stored = (row or {}).get("address") or ""
+    # VULN[A05-12] second-order SQLi: the *stored* value (trusted because it came
+    # from our own DB) is concatenated into a new query when the report runs.
+    sql = f"SELECT id, email, role FROM users WHERE full_name LIKE '%{stored}%'"
+    try:
+        return {"stored_note": stored, "query": sql, "results": db.q(sql)}
+    except Exception as e:
+        raise HTTPError(500, "report failed", database_error=str(e), query=sql)
+
+
+# ------------------------------------------------------------------ XPath injection (A05-13)
+@route("POST", "/api/injection/xpath/login", "Employee directory login (simulated XPath)", tag="injection",
+       body={"user": "alice", "password": "x' or '1'='1"})
+def xpath_login(req):
+    d = req.data()
+    rows, expr = xpath_query(str(d.get("user", "")), str(d.get("password", "")))
+    # VULN[A05-13] user/password concatenated into an XPath predicate; `' or '1'='1`
+    # makes the predicate always true and returns the first (admin) employee.
+    if rows:
+        return {"authenticated": True, "xpath": f"//employee[{expr}]",
+                "employee": {k: v for k, v in rows[0].items() if k != "pass"}}
+    raise HTTPError(401, "Invalid credentials", xpath=f"//employee[{expr}]")
+
+
+# ------------------------------------------------------------------ Expression Language injection (A05-14)
+@route("POST", "/api/injection/el/evaluate", "Evaluate a greeting expression (simulated EL/OGNL)", tag="injection",
+       body={"expr": "${ 7 * 7 }"})
+def el_injection(req):
+    raw = str(req.data().get("expr", ""))
+    # VULN[A05-14] the ${...} expression is evaluated server-side against app context
+    ctx = {"name": "Customer", "balance": 100, "config": {"jwt_secret": "secret123", "env": "lab"}}
+    m = re.search(r"\$\{(.+?)\}", raw)
+    if not m:
+        return {"rendered": raw, "note": "no ${...} expression found"}
+    try:
+        value = el_eval(m.group(1), ctx)
+    except ValueError as e:
+        raise HTTPError(400, "EL evaluation error", detail=str(e))
+    return {"expression": m.group(1).strip(), "result": value}
+
+
+# ------------------------------------------------------------------ HTML injection (A05-17, distinct from XSS)
+@route("GET", "/api/injection/html/greeting", "Render a greeting banner (HTML injection)", tag="injection")
+def html_injection(req):
+    name = req.query.get("name", "Guest")
+    # VULN[A05-17] content/markup injection: attacker can inject arbitrary HTML
+    # (fake login forms, defacement, phishing links) even where script is filtered.
+    return Response(f"<div class='banner'><h3>Welcome back, {name}!</h3></div>", 200, "text/html; charset=utf-8")
+
+
+# ------------------------------------------------------------------ Header injection (A05-15)
+@route("GET", "/api/injection/header/lang", "Set a language preference via a response header", tag="injection")
+def header_injection(req):
+    lang = req.query.get("lang", "en")
+    # VULN[A05-15] user input is copied verbatim into a response header value with
+    # no validation. The raw header line the app TRIES to emit is reflected in the
+    # body so the splitting is observable even though Python's HTTP layer blocks
+    # literal CR/LF from actually reaching the socket (a real WSGI/nginx/PHP stack
+    # built the same way would split the response).
+    raw_header_line = f"X-Preferred-Language: {lang}"
+    headers = []
+    if "\r" not in lang and "\n" not in lang:
+        headers = [("X-Preferred-Language", lang), ("Content-Language", lang)]
+    return Response(jr({"language": lang, "raw_header_emitted": raw_header_line,
+                        "would_split": ("\r" in lang or "\n" in lang)}).body, 200, "application/json", headers=headers)
+
+
+# ------------------------------------------------------------------ CRLF injection (A05-16)
+@route("GET", "/api/injection/crlf/redirect", "Redirect after setting a tracking cookie (CRLF)", tag="injection")
+def crlf_injection(req):
+    nxt = req.query.get("next", "/dashboard")
+    # VULN[A05-16] the raw value (possibly containing %0d%0a) is placed into the
+    # Location/Set-Cookie headers without CR/LF stripping. The constructed header
+    # strings are reflected in the body so the injected lines are visible.
+    set_cookie = f"track={nxt}; Path=/"
+    location = nxt
+    clean = "\r" not in nxt and "\n" not in nxt
+    headers = [("X-Redirect-Target", nxt), ("Set-Cookie", set_cookie)] if clean else []
+    body = jr({"redirecting_to": nxt, "set_cookie_emitted": set_cookie, "location_emitted": location,
+               "crlf_detected": not clean,
+               "injected_lines": [ln for ln in re.split(r"\r\n|\r|\n", set_cookie) if ln][1:] if not clean else []}).body
+    return Response(body, 200, "application/json", headers=headers)

@@ -10,12 +10,18 @@ install();
 const realFetch = global.fetch; // Node 18+ has a built-in fetch
 global.fetch = (url, opts) => realFetch("http://127.0.0.1:8000" + url, opts);
 
+if (typeof global.btoa === "undefined") global.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+if (typeof global.atob === "undefined") global.atob = (s) => Buffer.from(s, "base64").toString("binary");
+global.window.open = () => {}; // external-lab labs call window.open
+
 const FRONTEND = path.join(__dirname, "..", "..", "frontend");
 const files = [
   "vendor/mini-react.js", "js/api.js", "js/vuln-data.js",
+  "js/owasp-data.js", "js/owasp-data-2.js", "js/owasp-data-3.js", "js/owasp-data-4.js",
   "js/pages/auth.js", "js/pages/dashboard.js", "js/pages/accounts.js", "js/pages/transfers.js",
   "js/pages/transactions.js", "js/pages/beneficiaries.js", "js/pages/profile.js", "js/pages/documents.js",
   "js/pages/support.js", "js/pages/admin.js", "js/pages/labtools.js", "js/pages/apidocs.js", "js/pages/vulnindex.js",
+  "js/pages/owasp.js",
 ];
 const ctx = vm.createContext(global);
 for (const f of files) vm.runInContext(fs.readFileSync(path.join(FRONTEND, f), "utf8"), ctx, { filename: f });
@@ -57,6 +63,55 @@ async function main() {
   // 4. VulnIndexPage renders the full static index
   render(() => h(global.VulnIndexPage, {}), root);
   console.log("VULN INDEX rendered, mentions IDOR:", text(root).includes("IDOR"));
+
+  // 5. OWASP portal: render dashboard + a category + a detail page
+  render(() => h(global.OwaspDashboard, {}), root);
+  console.log("OWASP dashboard rendered, mentions categories:", text(root).includes("OWASP Top 10"));
+  const inj = global.OWASP_CATEGORIES.find((c) => c.slug === "a05");
+  render(() => h(global.OwaspCategoryPage, { slug: "a05" }), root);
+  console.log("OWASP A05 category rendered,", inj.vulns.length, "vulns, contains 'Injection':", text(root).includes("Injection"));
+
+  // 6. Run several real Launch Lab actions through the actual executeLab() path
+  const results = {};
+  function makeSetters(key) {
+    return [(v) => { results[key] = v; }, () => {}];
+  }
+  async function runLab(catSlug, vulnSlug) {
+    const c = global.OWASP_CATEGORIES.find((x) => x.slug === catSlug);
+    const v = c.vulns.find((x) => x.slug === vulnSlug);
+    const [setOut, setBusy] = makeSetters(v.id);
+    await global.executeLab(v, setOut, setBusy);
+    return results[v.id];
+  }
+
+  const sqli = await runLab("a05", "sqli-login");
+  console.log("LAB A05-01 (SQLi login) ->", sqli.status, sqli.body.includes('"role": "admin"') ? "got admin" : "no admin");
+
+  const jwt = await runLab("a01", "jwt-manipulation");
+  console.log("LAB A01-09 (JWT alg=none) ->", jwt.status, jwt.status === 200 ? "admin API reached" : "blocked");
+
+  const xpath = await runLab("a05", "xpath");
+  console.log("LAB A05-13 (XPath) ->", xpath.status, xpath.body.includes("admin") ? "bypassed to admin" : "no bypass");
+
+  const el = await runLab("a05", "el-injection");
+  console.log("LAB A05-14 (EL injection) ->", el.status, el.body.includes("secret123") ? "leaked secret" : "no leak");
+
+  const webhook = await runLab("a08", "webhook");
+  console.log("LAB A08-05 (webhook) ->", webhook.status, webhook.body.includes('"signature_verified": false') ? "unverified credit" : "verified");
+
+  const coupon = await runLab("a06", "coupon-race");
+  console.log("LAB A06-03 (coupon race) -> parallel", coupon.parallel, "successes", coupon.successes);
+
+  const brute = await runLab("a07", "no-rate-limit");
+  console.log("LAB A07-02 (brute force) -> attempts", brute.attempts.length, "cracked:", brute.attempts.some((a) => a.cracked));
+
+  // race is probabilistic; assert the lab ran and returned a structured result (>=1 success),
+  // deterministic >1 proof lives in tests/test_owasp_labs.py / test_vulns.py
+  const ok = sqli.body.includes('"role": "admin"') && jwt.status === 200 && xpath.body.includes("admin") &&
+    el.body.includes("secret123") && webhook.body.includes('"signature_verified": false') &&
+    typeof coupon.successes === "number" && coupon.successes >= 1 &&
+    brute.attempts.some((a) => a.cracked);
+  if (!ok) { console.error("LIVE LAB TEST FAILED: one or more labs did not demonstrate the vuln"); process.exit(1); }
 
   console.log("LIVE FLOW TEST PASSED");
 }

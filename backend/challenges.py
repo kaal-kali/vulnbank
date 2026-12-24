@@ -409,6 +409,17 @@ _c(
         "payload": "{\"role\":\"admin\"}",
         "remediation": "Allow-list editable fields.",
         "secure_code": "only full_name/phone/address writable",
+        "endpoint": "/api/lab/idor-mass-assign/profile",
+        "method": "PUT",
+        "headers": {"Content-Type": "application/json", "X-Student": "<your name>"},
+        "steps": [
+            "Check your current role: GET /api/lab/idor-mass-assign/whoami  ->  role is 'user'.",
+            "Intercept (Burp) the profile update: PUT /api/lab/idor-mass-assign/profile.",
+            "Add an unexpected field to the JSON body: {\"role\": \"admin\"} and forward it.",
+            "Re-check: GET /api/lab/idor-mass-assign/whoami  ->  role is now 'admin' and the flag is returned.",
+        ],
+        "expected_response": "whoami after the update: { \"username\": \"<you>\", \"role\": \"admin\", \"flag\": \"FLAG{...}\", \"solved\": true }",
+        "impact": "A normal customer silently becomes an administrator - full account/role takeover.",
         "walkthrough": "The mass-assignment writes role=admin; /whoami then returns the flag.",
     },
 )
@@ -677,11 +688,19 @@ _c(id="default-creds", owasp="A02", title="Default Credentials - Admin Console",
    scenario="A newly deployed admin console still uses the vendor default login.",
    target="/api/lab/default-creds/login (POST {username,password})", starting="Common vendor defaults are admin/admin, admin/password, etc.",
    task="Log in with the default credentials; the server returns the flag.",
-   hints=["Try vendor defaults.", "admin/... is common.", "admin / admin"],
+   hints=["Try vendor defaults.", "admin/... is common.",
+          "Log in as admin. This training environment's admin password is 8601 (admin / 8601), and the classic default admin / admin also works."],
    verify="auto",
-   solution={"root_cause": "Default account left enabled.", "vuln_code": "seeded admin/admin", "methodology": "Try defaults.",
-             "burp": "Intruder default-creds list.", "payload": "admin/admin", "remediation": "Force credential change.",
-             "secure_code": "no default accounts", "walkthrough": "admin/admin authenticates and returns the flag."})
+   solution={"root_cause": "Default account left enabled.", "vuln_code": "seeded admin/admin", "methodology": "Try default credentials.",
+             "burp": "Intercept POST /api/lab/default-creds/login in Repeater and set the body to the admin credentials.",
+             "payload": '{"username": "admin", "password": "8601"}', "remediation": "Force a credential change on first login.",
+             "secure_code": "no default accounts; forced rotation",
+             "steps": ["Open the admin console login at /api/lab/default-creds/login.",
+                       "Send a POST with the training admin credentials admin / 8601 (admin / admin also works).",
+                       "A 200 response returns the flag and marks the lab solved."],
+             "expected_response": '{ "authenticated": true, "flag": "FLAG{...}", "solved": true }',
+             "impact": "Attackers routinely gain admin access to freshly deployed systems via unchanged default credentials.",
+             "walkthrough": "The admin console accepts admin / 8601 (and admin / admin); logging in returns the flag."})
 _c(id="verbose-errors", owasp="A02", title="Verbose Error Messages - Info Disclosure", difficulty="apprentice",
    objective="Trigger a verbose error that leaks internal details.",
    scenario="A lookup endpoint returns a full stack trace / internal config on bad input.",
@@ -920,3 +939,61 @@ def public_view(c, instructor=False):
         out["hints"] = c.get("hints")
         out["flag"] = flag_for(c["id"])
     return out
+
+
+# Admin credential documented for the training environment (used wherever a lab
+# needs admin auth). Referenced in solutions and Hint 3.
+ADMIN_CREDENTIAL = {"username": "admin", "password": "8601"}
+
+
+def _parse_endpoint(c):
+    """Best-effort (method, endpoint) from the lab's `target` string."""
+    import re as _re
+    sol = c.get("solution", {})
+    tgt = c.get("target", "") or ""
+    m = _re.search(r"\b(GET|POST|PUT|DELETE|PATCH)\b", tgt)
+    method = sol.get("method") or (m.group(1) if m else "GET")
+    ep = _re.search(r"/api/lab/[^\s()]+|/[a-z][\w/\-{}]*", tgt)
+    endpoint = sol.get("endpoint") or (ep.group(0) if ep else c.get("target", ""))
+    return method, endpoint
+
+
+def build_solution(c):
+    """Assemble the full 14-point Complete Solution for a lab from its metadata.
+    Returned to students via GET /api/challenges/<id>/solution (hidden behind the
+    'View Complete Solution' button). Viewing it never marks the lab solved."""
+    sol = c.get("solution", {}) or {}
+    method, endpoint = _parse_endpoint(c)
+    payload = sol.get("payload", "")
+    # explicit step list if the lab provides one, else a derived default sequence
+    steps = sol.get("steps")
+    if not steps:
+        steps = [
+            f"Open the target: {endpoint}",
+            sol.get("methodology", "Investigate the parameter/behaviour described in the scenario."),
+            (f"Send the request with this payload/body: {payload}" if payload else "Craft and send the malicious request."),
+            sol.get("burp", "Use Burp Repeater to tamper and resend the request."),
+            "Confirm the vulnerable behaviour in the response, then recover the FLAG.",
+            "Submit the FLAG on the right-hand panel (the server validates it).",
+        ]
+    needs_admin = "admin" in (c.get("task", "") + c.get("scenario", "") + sol.get("methodology", "")).lower()
+    return {
+        "explanation": sol.get("root_cause", ""),
+        "initial_state": c.get("starting", ""),
+        "endpoint": endpoint,
+        "method": method,
+        "headers": sol.get("headers", {"Content-Type": "application/json"} if method in ("POST", "PUT", "PATCH") else {}),
+        "payload": payload,
+        "steps": steps,
+        "burp": sol.get("burp", ""),
+        "expected_response": sol.get("expected_response", "A 200/201 response containing the FLAG or confirming the exploit; the lab status becomes 'solved' server-side."),
+        "verify": sol.get("verify_text", "Re-open the lab; its status shows 'solved'. For flag-verify labs, the recovered FLAG is accepted by /submit."),
+        "retrieve_flag": sol.get("retrieve_flag", "The exploit response includes the FLAG (auto-verify labs), or you extract it and submit it (flag labs)."),
+        "walkthrough": sol.get("walkthrough", ""),
+        "root_cause": sol.get("root_cause", ""),
+        "remediation": sol.get("remediation", ""),
+        "secure_code": sol.get("secure_code", ""),
+        "vulnerable_code": sol.get("vuln_code", ""),
+        "impact": sol.get("impact", "An attacker could exploit this to compromise confidentiality, integrity, or availability in a real banking application."),
+        "admin_credential": ADMIN_CREDENTIAL if needs_admin else None,
+    }

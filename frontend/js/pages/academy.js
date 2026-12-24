@@ -116,6 +116,17 @@ function ChallengeWorkspace(props) {
   const [hints, setHints] = useState([]);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [solution, setSolution] = useState(null);
+  const [showSolution, setShowSolution] = useState(false);
+
+  async function toggleSolution() {
+    if (showSolution) { setShowSolution(false); return; }
+    if (!solution) {
+      const r = await Academy.api("GET", "/api/challenges/" + props.id + "/solution");
+      setSolution(r.data && r.data.solution);
+    }
+    setShowSolution(true);
+  }
 
   function load() {
     const qp = mode === "instructor" && Academy.instructorKey() ? "?instructor_key=" + encodeURIComponent(Academy.instructorKey()) : "";
@@ -208,6 +219,15 @@ function ChallengeWorkspace(props) {
         h("p", { className: "hint" }, "Each hint reduces your score. Unlocked: " + hints.length + " / " + c.hint_count),
         hints.map((ht, i) => h("div", { key: i, className: "hint-box" }, h("b", null, "Hint " + (i + 1) + ": "), ht)),
         hints.length < c.hint_count && h("button", { className: "btn small secondary", onClick: getHint }, "Unlock next hint"),
+
+        // Complete Solution: hidden until clicked, collapsible, with copy buttons.
+        // Viewing it does NOT complete the lab.
+        h("h3", { style: { marginTop: "18px" } }, "Complete Solution"),
+        h("p", { className: "hint" }, "Stuck? Reveal the full step-by-step walkthrough. (Viewing it does not solve the lab.)"),
+        h("button", { className: "btn small " + (showSolution ? "secondary" : "primary"), onClick: toggleSolution },
+          showSolution ? "Hide Complete Solution" : "View Complete Solution"),
+        showSolution && solution && h(SolutionView, { sol: solution }),
+
         h("h3", { style: { marginTop: "18px" } }, "Progress"),
         h("p", null, "Status: ", statusChip(c.status)),
         h("p", { className: "hint" }, "Attempts: " + (c.attempts || 0) + " | Hints used: " + (c.hints_used || 0) + " | Score: " + (c.score || 0)),
@@ -334,6 +354,46 @@ function JwtTool(props) {
       h("textarea", { className: "jwt-token", value: forged, onInput: (e) => setForged(e.target.value), rows: 2 }),
       h("button", { className: "btn small primary", onClick: () => sendForged(true) }, "4. Send to protected endpoint"),
       resp && h("pre", { className: "code-block runner-out" }, JSON.stringify(resp, null, 2))));
+}
+
+// ----------------------------------------------------------- complete-solution view
+function CopyBlock(props) {
+  const [copied, setCopied] = useState(false);
+  const txt = props.text == null ? "" : (typeof props.text === "object" ? JSON.stringify(props.text, null, 2) : String(props.text));
+  function copy() {
+    try { navigator.clipboard && navigator.clipboard.writeText(txt); } catch (e) {}
+    setCopied(true); setTimeout(() => setCopied(false), 1200);
+  }
+  return h("div", { className: "copy-block" },
+    h("button", { className: "copy-btn", onClick: copy, type: "button" }, copied ? "Copied" : "Copy"),
+    h("pre", { className: "code-block" }, txt));
+}
+
+function SolutionView(props) {
+  const s = props.sol || {};
+  const field = (label, val) => val ? h("div", { className: "sol-field" }, h("b", null, label), h("p", null, val)) : null;
+  const code = (label, val) => (val && (typeof val !== "object" || Object.keys(val).length)) ? h("div", { className: "sol-field" }, h("b", null, label), h(CopyBlock, { text: val })) : null;
+  return h("div", { className: "solution-view" },
+    field("1. Vulnerability explanation", s.explanation),
+    field("2. Initial application state", s.initial_state),
+    code("3. Target endpoint", s.endpoint),
+    field("4. HTTP method", s.method),
+    code("5. Required headers", s.headers),
+    code("6. Request body / payload", s.payload),
+    s.steps && h("div", { className: "sol-field" }, h("b", null, "7. Step-by-step exploitation"),
+      h("ol", null, s.steps.map((st, i) => h("li", { key: i }, st)))),
+    field("8. Burp Suite", s.burp),
+    code("9. Expected response", s.expected_response),
+    field("10. Verify success", s.verify),
+    field("11. Retrieve the flag", s.retrieve_flag),
+    field("12. Root cause", s.root_cause),
+    code("Vulnerable code", s.vulnerable_code),
+    code("13. Secure implementation", s.secure_code),
+    field("Remediation", s.remediation),
+    field("14. Real-world impact", s.impact),
+    s.admin_credential && h("div", { className: "sol-field" }, h("b", null, "Admin credentials"),
+      h(CopyBlock, { text: s.admin_credential.username + " / " + s.admin_credential.password })),
+    s.walkthrough && field("Walkthrough", s.walkthrough));
 }
 
 // ----------------------------------------------------------- instructor dashboard

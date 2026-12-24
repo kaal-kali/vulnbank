@@ -10,15 +10,19 @@ install();
 
 global.fetch = async (url) => {
   const body = JSON.stringify({ mocked: true, url });
-  return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => body, json: async () => JSON.parse(body) };
+  return { ok: true, status: 200, headers: { get: () => "application/json", forEach: () => {} }, text: async () => body, json: async () => JSON.parse(body) };
 };
+if (typeof global.btoa === "undefined") global.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+if (typeof global.atob === "undefined") global.atob = (s) => Buffer.from(s, "base64").toString("binary");
 
 const FRONTEND = path.join(__dirname, "..", "..", "frontend");
 const files = [
   "vendor/mini-react.js", "js/api.js", "js/vuln-data.js",
+  "js/owasp-data.js", "js/owasp-data-2.js", "js/owasp-data-3.js", "js/owasp-data-4.js",
   "js/pages/auth.js", "js/pages/dashboard.js", "js/pages/accounts.js", "js/pages/transfers.js",
   "js/pages/transactions.js", "js/pages/beneficiaries.js", "js/pages/profile.js", "js/pages/documents.js",
   "js/pages/support.js", "js/pages/admin.js", "js/pages/labtools.js", "js/pages/apidocs.js", "js/pages/vulnindex.js",
+  "js/pages/owasp.js",
 ];
 
 const ctx = vm.createContext(global);
@@ -72,5 +76,15 @@ tryRender("InjectionLabPage", () => h(global.InjectionLabPage, {}));
 tryRender("CryptoLabPage", () => h(global.CryptoLabPage, {}));
 tryRender("SupplyChainPage", () => h(global.SupplyChainPage, {}));
 tryRender("ApiDocsPage", () => h(global.ApiDocsPage, {}));
+
+// OWASP portal pages
+tryRender("OwaspDashboard", () => h(global.OwaspDashboard, {}));
+tryRender("OwaspSidebar", () => h(global.OwaspSidebar, { active: "a01" }));
+for (const c of global.OWASP_CATEGORIES) {
+  tryRender("OwaspCategoryPage " + c.id, () => h(global.OwaspCategoryPage, { slug: c.slug }));
+  for (const v of c.vulns) {
+    tryRender("OwaspDetailPage " + v.id, () => h(global.OwaspDetailPage, { cat: c.slug, vuln: v.slug }));
+  }
+}
 
 console.log("SMOKE TEST PASSED");

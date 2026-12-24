@@ -153,6 +153,30 @@ def run_checks():
     s, b = call("POST", "/api/transfers", {"from_account": alice_user["id"], "to_account_number": "VB10000003", "amount": -10}, headers=alice)
     check("A06-02", "Negative transfer amount accepted", s == 201)
 
+    # A05 (new injection labs)
+    s, b = call("POST", "/api/injection/xpath/login", {"user": "x", "password": "x' or '1'='1"})
+    check("A05-13", "XPath injection auth bypass", s == 200 and "admin" in b)
+
+    s, b = call("POST", "/api/injection/el/evaluate", {"expr": "${ config.jwt_secret }"})
+    check("A05-14", "Expression Language injection leaks context", s == 200 and "secret123" in b)
+
+    s, b = call("GET", "/api/injection/html/greeting?name=" + urllib.parse.quote("<h1>x</h1>"))
+    check("A05-17", "HTML injection reflected unescaped", s == 200 and "<h1>x</h1>" in b)
+
+    s, b = call("GET", "/api/injection/crlf/redirect?next=" + urllib.parse.quote("/x\r\nSet-Cookie: evil=1"))
+    check("A05-16", "CRLF injection detected", s == 200 and json.loads(b).get("crlf_detected") is True)
+
+    call("POST", "/api/injection/sql/profile-note", {"note": "%' UNION SELECT id,email,password FROM users-- "}, headers=alice)
+    s, b = call("GET", "/api/injection/sql/profile-report", headers=alice)
+    check("A05-12", "Second-order SQL injection", s == 200 and "admin@vulnbank.test" in b)
+
+    # A04 (new crypto labs)
+    s, b = call("POST", "/api/crypto/token-demo", {"purpose": "reset"})
+    check("A04-09", "Insecure RNG token", s == 200 and "time.time" in b)
+
+    s, b = call("GET", "/api/crypto/stored-cards", headers=alice)
+    check("A04-10", "Missing encryption at rest", s == 200 and json.loads(b)["encrypted_at_rest"] is False)
+
     # A08
     s, b = call("POST", "/api/integrity/cart/serialize", {"amount": 10})
     check("A08-01", "Unsigned serialized draft token issued", s == 200 and "draft_token" in b)

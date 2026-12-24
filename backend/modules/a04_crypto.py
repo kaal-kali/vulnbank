@@ -5,6 +5,7 @@ This module gives testers direct, discoverable endpoints to observe them.
 """
 import hashlib
 import os
+import time
 
 from .. import config, db
 from ..aes_lab import ecb_decrypt, ecb_encrypt
@@ -57,6 +58,32 @@ def export(req):
 
 @route("GET", "/api/crypto/tls-config", "Simulated TLS configuration for internal calls", tag="crypto")
 def tls_config(req):
-    # VULN[A04-08]/[A04-09] simulated: internal HTTPS calls skip hostname + certificate validation
+    # VULN[A04-08] simulated: internal HTTPS calls skip hostname + certificate validation
     return {"internal_service_tls": {"verify_cert": False, "check_hostname": False, "min_version": "TLSv1.0 allowed"},
             "reverse_proxy_tls": {"cert": "self-signed-lab-cert", "protocols": ["TLSv1", "TLSv1.1", "TLSv1.2"]}}
+
+
+@route("POST", "/api/crypto/token-demo", "Issue a 'security token' using a weak RNG", tag="crypto",
+       body={"purpose": "password-reset"})
+def weak_random(req):
+    import random
+    purpose = str(req.data().get("purpose", "token"))
+    # VULN[A04-09] insecure randomness: tokens come from the non-cryptographic
+    # Mersenne-Twister PRNG seeded from the clock, so they are predictable /
+    # reproducible by an attacker who can approximate the seed.
+    seed = int(time.time())
+    random.seed(seed)
+    token = "".join(random.choice("0123456789abcdef") for _ in range(16))
+    otp = random.randint(100000, 999999)
+    return {"purpose": purpose, "token": token, "otp": otp, "seed_basis": "int(time.time())",
+            "note": "Generated with random.* (Mersenne Twister), not secrets/os.urandom"}
+
+
+@route("GET", "/api/crypto/stored-cards", "List stored payment cards (no encryption at rest)", tag="crypto")
+def missing_encryption(req):
+    auth(req)
+    # VULN[A04-10] missing encryption: full PAN/CVV are returned exactly as stored
+    # (in plaintext columns), with no encryption at rest and, by default, no TLS.
+    row = db.one("SELECT user_id, card_number, card_cvv FROM user_sensitive WHERE user_id=?", (req.query.get("user_id") or auth(req)["id"],))
+    return {"stored_as": "plaintext columns in user_sensitive", "encrypted_at_rest": False,
+            "card": row or {}}

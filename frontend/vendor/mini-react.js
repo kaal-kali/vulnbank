@@ -174,17 +174,20 @@
 
     // ---- empty ----
     if (isEmpty) {
-      replaceWith(parentDom, fiber, null);
-      fiber.type = "#empty"; fiber.dom = fiber.dom || document.createComment("empty");
+      if (fiber.type !== "#empty") {
+        teardown(fiber, true);
+        fiber.type = "#empty"; fiber.isComponent = false; fiber.children = [];
+        fiber.dom = document.createComment("empty");
+      }
       ensureInDom(parentDom, fiber);
       return fiber;
     }
     // ---- text ----
     if (isText) {
       if (fiber.type !== "#text") {
-        teardown(fiber);
-        fiber.type = "#text"; fiber.isComponent = false;
-        fiber.dom = createTextDom(vnode); fiber.children = [];
+        teardown(fiber, true);
+        fiber.type = "#text"; fiber.isComponent = false; fiber.children = [];
+        fiber.dom = createTextDom(vnode);
       } else if (fiber.dom.nodeValue !== String(vnode)) {
         fiber.dom.nodeValue = String(vnode);
       }
@@ -194,9 +197,9 @@
     // ---- component ----
     if (typeof vnode.type === "function") {
       if (fiber.type !== vnode.type || !fiber.isComponent) {
-        teardown(fiber);
+        teardown(fiber, true);  // detach old DOM too: this is a type swap, not an update
         fiber.type = vnode.type; fiber.isComponent = true; fiber.hooks = [];
-        fiber.childFiber = null;
+        fiber.childFiber = null; fiber.dom = null; fiber.children = [];
       }
       fiber.key = vnode.key;
       fiber.root = root;
@@ -217,7 +220,7 @@
     }
     // ---- host element ----
     if (fiber.type !== vnode.type) {
-      teardown(fiber);
+      teardown(fiber, true);  // detach old DOM too: tag changed
       fiber.type = vnode.type; fiber.isComponent = false;
       fiber.dom = mountElementDom(vnode); fiber.props = vnode.props; fiber.children = [];
       ensureInDom(parentDom, fiber);
@@ -308,8 +311,16 @@
     const [route, setRoute] = useState(() => location.hash.slice(1) || "/");
     useEffect(() => {
       const onHash = () => setRoute(location.hash.slice(1) || "/");
+      // listen to both hashchange and popstate; some browsers/navigations only
+      // fire one. Re-sync once on mount in case the hash changed before the
+      // listener attached (deep links / fast clicks).
       window.addEventListener("hashchange", onHash);
-      return () => window.removeEventListener("hashchange", onHash);
+      window.addEventListener("popstate", onHash);
+      onHash();
+      return () => {
+        window.removeEventListener("hashchange", onHash);
+        window.removeEventListener("popstate", onHash);
+      };
     }, []);
     return route;
   }

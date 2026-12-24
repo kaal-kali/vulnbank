@@ -105,5 +105,6 @@ function App() {
     h("div", { className: "main-area" }, h(Topbar, { title }), h("main", { className: "content" }, page)));
 }
 
+// Single persistent root. The App component uses useHashRoute() internally, so
+// route changes trigger an in-place re-render (patch) rather than a full rebuild.
 render(() => h(App, {}), document.getElementById("root"));
-window.addEventListener("hashchange", () => render(() => h(App, {}), document.getElementById("root")));

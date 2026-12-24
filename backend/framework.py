@@ -209,17 +209,5 @@ class Handler(BaseHTTPRequestHandler):
 def serve(host, port):
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer.request_queue_size = 64
-    ThreadingHTTPServer.allow_reuse_address = True  # avoid TIME_WAIT bind failures on quick restart
-    try:
-        srv = ThreadingHTTPServer((host, port), Handler)
-    except OSError as e:
-        if getattr(e, "errno", None) in (48, 98) or "address already in use" in str(e).lower():
-            msg = (f"\n[!] Port {port} is already in use on {host}.\n"
-                   f"    Another VulnBank (or app) is probably still running.\n"
-                   f"    Fix it one of these ways:\n"
-                   f"      1) Free the port:   kill -9 $(lsof -t -i :{port})   # macOS/Linux\n"
-                   f"      2) Use another port: PORT={port + 1} python3 run.py\n")
-            sys.stderr.write(msg)
-            raise SystemExit(1)
-        raise
+    srv = ThreadingHTTPServer((host, port), Handler)
     return srv

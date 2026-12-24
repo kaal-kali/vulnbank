@@ -164,8 +164,16 @@ def _validate_extracted(cid, submitted):
         row = db.one("SELECT secret_note, password FROM challenge_users WHERE challenge_id=? AND username='administrator'", (cid,))
         return bool(row) and submitted in (row["secret_note"], row["password"])
     if cid in ("cmd-injection", "ssti-greeting", "xxe-invoice", "idor-statement",
-               "misconfig-debug", "supply-depconfusion"):
+               "misconfig-debug", "supply-depconfusion",
+               # expanded flag-verify challenges: each embeds FLAG(cid) in its lab output
+               "idor-transaction", "forced-browsing", "path-traversal", "dir-listing",
+               "verbose-errors", "plaintext-store", "sqli-union", "sqli-error",
+               "el-injection", "stacktrace-leak"):
         return submitted == challenges.flag_for(cid)
+    if cid == "ldap-injection":
+        # the student widens the filter to reveal the service account's userPassword,
+        # which is the lab flag seeded in simulators.DIRECTORY
+        return submitted == "FLAG{ldap_injection}"
     if cid == "crypto-md5":
         # the "flag" is the cracked plaintext of the admin's unsalted MD5
         return submitted.strip().lower() == "sunshine"

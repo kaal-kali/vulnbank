@@ -1,8 +1,9 @@
-# VulnBank Academy - Hands-On OWASP Top 10 Labs
-# INTENTIONALLY VULNERABLE. For local, authorized training only.
+# VulnBank - OWASP Top 10:2025 Security Testing Lab
+# INTENTIONALLY VULNERABLE. For local, authorized security testing only.
 #
-# The app binds to 127.0.0.1 only (see the `ports` mapping). Do not change this
-# to 0.0.0.0 or remove the host-IP prefix outside an isolated training network.
+# Everything binds to 127.0.0.1 by default (see the `ports` mappings below).
+# Do not change these to 0.0.0.0 or remove the host-IP prefix outside an
+# isolated, authorized test network.
 version: "3.9"
 
 services:
@@ -17,11 +18,23 @@ services:
       - vulnbank_db_data:/var/lib/postgresql/data
     networks:
       - vulnbank_internal
+    # No ports published to the host: only reachable from other containers,
+    # matching how a real deployment would isolate its database tier.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vulnbank"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  internal-service:
+    build:
+      context: .
+      dockerfile: internal/Dockerfile
+    container_name: vulnbank-internal-service
+    networks:
+      - vulnbank_internal
+    # Deliberately NOT exposed to the host and NOT on the app's public network;
+    # it is the "internal admin panel" that the SSRF demo reaches through the app.
 
   app:
     build:
@@ -31,22 +44,29 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      internal-service:
+        condition: service_started
     environment:
       DATABASE_URL: postgresql://vulnbank:vulnbank123@db:5432/vulnbank
       BIND_HOST: 0.0.0.0
       PORT: "8000"
       VULNBANK_DEBUG: "1"
-      INSTRUCTOR_KEY: "instructor-demo-key"
+      EMBED_INTERNAL_SERVICE: "0"
+      INTERNAL_SERVICE_URL: "http://internal-service:9100"
     ports:
-      - "127.0.0.1:8000:8000"   # localhost only - do not change for a shared/public host
+      - "127.0.0.1:8000:8000"   # bound to localhost only - do not change for a shared/public host
     networks:
       - vulnbank_internal
+      - vulnbank_public
     volumes:
       - vulnbank_app_data:/data
 
 networks:
+  vulnbank_public:
+    driver: bridge
   vulnbank_internal:
     driver: bridge
+    internal: false   # set to true to fully cut this tier off from outbound internet in stricter labs
 
 volumes:
   vulnbank_db_data:

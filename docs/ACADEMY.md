@@ -42,73 +42,75 @@ cannot set it.
 - **Right** — progressive hints (each costs score), the flag submission box, and
   your live progress.
 
-## Challenge catalogue
+## Full lab catalogue (50 labs, all 10 categories)
 
-| ID | OWASP | Title | Verify |
-|----|-------|-------|--------|
-| sqli-auth-bypass | A05 | SQL Injection - Authentication Bypass | auto |
-| sqli-hidden-records | A05 | SQL Injection - Retrieve Hidden Records | flag |
-| sqli-blind | A05 | Blind SQL Injection - Boolean-Based | flag |
-| nosql-auth-bypass | A05 | NoSQL Injection - Authentication Bypass | auto |
-| stored-xss-support | A05 | Stored XSS - Support Ticket to Admin | auto (admin bot) |
-| reflected-xss-search | A05 | Reflected XSS - Search | auto (beacon) |
-| dom-xss-fragment | A05 | DOM-Based XSS - URL Fragment | auto (beacon) |
-| cmd-injection | A05 | OS Command Injection (sandboxed) | flag |
-| ssti-greeting | A05 | Server-Side Template Injection | flag |
-| xxe-invoice | A05 | XML External Entity (XXE) | flag |
-| idor-statement | A01 | IDOR - Read Another User's Statement | flag |
-| jwt-none | A01 | JWT Manipulation - alg:none | auto |
-| idor-mass-assign | A01 | Vertical Privilege Escalation (Mass Assignment) | auto |
-| auth-enum-reset | A07 | Username Enumeration + Weak Reset | auto |
-| race-coupon | A06 | Race Condition - Coupon Double-Spend | auto |
-| misconfig-debug | A02 | Security Misconfiguration - Exposed Debug Endpoint | flag |
-| supply-depconfusion | A03 | Software Supply Chain - Dependency Confusion | flag |
-| crypto-md5 | A04 | Cryptographic Failures - Crack a Weak Hash | flag |
-| integrity-webhook | A08 | Data Integrity - Forge an Unverified Webhook | auto |
-| logging-bypass | A09 | Logging Failures - Attack Without a Trace | auto |
-| exception-failopen | A10 | Exceptional Conditions - Fail-Open Auth | auto |
+### A01 - Broken Access Control  (8 labs)
+- **IDOR - Read Another User's Statement** (`idor-statement`, apprentice, verify=flag)
+- **JWT Manipulation - alg:none** (`jwt-none`, practitioner, verify=auto)
+- **Vertical Privilege Escalation (Mass Assignment)** (`idor-mass-assign`, practitioner, verify=auto)
+- **IDOR - Access Another User's Transaction** (`idor-transaction`, apprentice, verify=flag)
+- **Forced Browsing - Hidden Admin Page** (`forced-browsing`, apprentice, verify=flag)
+- **Path Traversal - Read a Server File** (`path-traversal`, practitioner, verify=flag)
+- **SSRF - Reach an Internal Service** (`ssrf-fetch`, practitioner, verify=auto)
+- **Unauthorized HTTP Methods / Missing API Authorization** (`missing-method-authz`, practitioner, verify=auto)
 
-All 10 OWASP Top 10:2025 categories are covered (21 challenges total).
+### A02 - Security Misconfiguration  (5 labs)
+- **Security Misconfiguration - Exposed Debug Endpoint** (`misconfig-debug`, apprentice, verify=flag)
+- **Insecure CORS - Credentialed Cross-Origin Read** (`cors-misconfig`, practitioner, verify=auto)
+- **Directory Listing - Exposed Backup** (`dir-listing`, apprentice, verify=flag)
+- **Default Credentials - Admin Console** (`default-creds`, apprentice, verify=auto)
+- **Verbose Error Messages - Info Disclosure** (`verbose-errors`, apprentice, verify=flag)
 
-More can be added by appending to `backend/challenges.py` (metadata + solution)
-and `backend/modules/challenge_labs.py` (the vulnerable endpoint + the
-`mark_solved` condition). The OWASP Top 10 reference portal at `#/owasp` (97
-documented scenarios across all 10 categories) complements these graded labs.
+### A03 - Software Supply Chain Failures  (1 labs)
+- **Software Supply Chain - Dependency Confusion** (`supply-depconfusion`, practitioner, verify=flag)
 
-## Instructor mode
+### A04 - Cryptographic Failures  (5 labs)
+- **Cryptographic Failures - Crack a Weak Hash** (`crypto-md5`, apprentice, verify=flag)
+- **ECB Mode - Reveal Repeating Blocks** (`ecb-pattern`, practitioner, verify=auto)
+- **Hardcoded Key - Forge a Signed Token** (`hardcoded-key`, practitioner, verify=auto)
+- **Plaintext Sensitive Data - Exposed PII** (`plaintext-store`, apprentice, verify=flag)
+- **Insecure Randomness - Predictable Token** (`insecure-random`, practitioner, verify=auto)
 
-- In the Academy, click **Instructor mode** and enter the instructor key
-  (default `instructor-demo-key`, override with the `INSTRUCTOR_KEY` env var).
-- The **Instructor Dashboard** (`#/academy/instructor`) shows every student's
-  solved count, score and per-challenge status, plus the full answer key.
-- API: `GET /api/instructor/overview` and `GET /api/instructor/events` (both
-  require header `X-Instructor-Key`).
+### A05 - Injection  (16 labs)
+- **SQL Injection - Authentication Bypass** (`sqli-auth-bypass`, apprentice, verify=auto)
+- **SQL Injection - Retrieve Hidden Records** (`sqli-hidden-records`, apprentice, verify=flag)
+- **Blind SQL Injection - Boolean-Based** (`sqli-blind`, practitioner, verify=flag)
+- **NoSQL Injection - Authentication Bypass** (`nosql-auth-bypass`, apprentice, verify=auto)
+- **Stored XSS - Support Ticket to Admin** (`stored-xss-support`, practitioner, verify=auto)
+- **Reflected XSS - Search** (`reflected-xss-search`, apprentice, verify=auto)
+- **DOM-Based XSS - URL Fragment** (`dom-xss-fragment`, practitioner, verify=auto)
+- **OS Command Injection (sandboxed)** (`cmd-injection`, practitioner, verify=flag)
+- **Server-Side Template Injection** (`ssti-greeting`, practitioner, verify=flag)
+- **XML External Entity (XXE)** (`xxe-invoice`, practitioner, verify=flag)
+- **SQL Injection - Union-Based Column Extraction** (`sqli-union`, practitioner, verify=flag)
+- **SQL Injection - Error-Based Extraction** (`sqli-error`, practitioner, verify=flag)
+- **LDAP Injection - Filter Bypass** (`ldap-injection`, practitioner, verify=flag)
+- **XPath Injection - Authentication Bypass** (`xpath-injection`, practitioner, verify=auto)
+- **Expression Language Injection** (`el-injection`, practitioner, verify=flag)
+- **CRLF / Header Injection** (`header-crlf`, practitioner, verify=auto)
 
-## Worked example — Stored XSS (A05)
+### A06 - Insecure Design  (4 labs)
+- **Race Condition - Coupon Double-Spend** (`race-coupon`, practitioner, verify=auto)
+- **Negative Transaction Amount** (`negative-amount`, apprentice, verify=auto)
+- **Missing Transaction Limit** (`missing-limits`, apprentice, verify=auto)
+- **Workflow Bypass - Skip Approval** (`workflow-bypass`, practitioner, verify=auto)
 
-1. Student opens `stored-xss-support`, reads the objective (get a script to run
-   in the admin's browser).
-2. Student submits a support ticket whose message is e.g.
-   `<img src=x onerror="fetch('/api/lab/stored-xss-support/beacon?id='+window.__tid)">`.
-3. The admin review path (`/admin-view/{id}`) renders the message as raw HTML.
-   The simulated **admin bot** (`/admin-bot/{id}`) opens the ticket; if the
-   stored HTML contains an executing script that hits the lab beacon, the
-   server records execution and marks the challenge solved, returning the flag.
-4. A ticket with a plain (non-scripting) message does **not** solve it — the
-   student must craft a working payload.
+### A07 - Authentication Failures  (3 labs)
+- **Username Enumeration + Weak Reset** (`auth-enum-reset`, apprentice, verify=auto)
+- **Session Fixation** (`session-fixation`, practitioner, verify=auto)
+- **Missing MFA Enforcement** (`no-mfa`, apprentice, verify=auto)
 
-## Worked example — SQL Injection auth bypass (A05)
+### A08 - Software or Data Integrity Failures  (3 labs)
+- **Data Integrity - Forge an Unverified Webhook** (`integrity-webhook`, practitioner, verify=auto)
+- **Insecure Deserialization - Tamper a Signed-less Token** (`insecure-deser`, practitioner, verify=auto)
+- **Client-Side Data Trust - Price Tampering** (`client-trust`, apprentice, verify=auto)
 
-1. Student opens `sqli-auth-bypass`; the only known fact is the admin username.
-2. `POST /api/lab/sqli-auth-bypass/login` builds its query by string
-   concatenation. Sending `username = administrator'--` comments out the
-   password check.
-3. The server sees an admin row returned via injection (admin role, wrong
-   password) and marks the lab solved, returning the flag.
+### A09 - Security Logging and Alerting Failures  (2 labs)
+- **Logging Failures - Attack Without a Trace** (`logging-bypass`, apprentice, verify=auto)
+- **Log Injection - Forge a Log Entry** (`log-injection`, apprentice, verify=auto)
 
-## Safety
+### A10 - Mishandling of Exceptional Conditions  (3 labs)
+- **Exceptional Conditions - Fail-Open Auth** (`exception-failopen`, apprentice, verify=auto)
+- **Stack Trace Disclosure** (`stacktrace-leak`, apprentice, verify=flag)
+- **Improper Rollback - Inconsistent State** (`rollback-fail`, practitioner, verify=auto)
 
-All lab endpoints are localhost/lab-only and sandboxed exactly like the rest of
-VulnBank (see `SAFETY.md`): the command-injection and XXE labs use the
-simulators (no real process/file access), and challenge state is isolated in
-dedicated tables that the lab reset restores.

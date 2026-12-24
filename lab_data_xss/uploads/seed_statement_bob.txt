@@ -1,0 +1,3 @@
+VulnBank statement (fictional)
+Owner: bob@vulnbank.test
+Closing balance: 3100.00

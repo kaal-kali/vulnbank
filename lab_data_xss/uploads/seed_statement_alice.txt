@@ -1,0 +1,3 @@
+VulnBank statement (fictional)
+Owner: alice@vulnbank.test
+Closing balance: 5200.50

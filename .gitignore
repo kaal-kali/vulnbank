@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+lab_data/
+lab_data_test/
+test_server.log
+.DS_Store
+node_modules/

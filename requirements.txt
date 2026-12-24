@@ -1,0 +1,4 @@
+# The lab backend itself uses only the Python standard library (see backend/framework.py)
+# so it runs with zero third-party dependencies against SQLite. This file is only needed
+# for the docker-compose profile, which uses PostgreSQL as a more realistic backing store.
+psycopg2-binary==2.9.9

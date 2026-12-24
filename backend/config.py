@@ -26,6 +26,7 @@ JWT_SECRET = "secret123"                                  # A01/A04: weak, hardc
 AES_KEY = b"VULNBANK_KEY_16!"                             # A04: hardcoded, 16 bytes
 WEBHOOK_SECRET = "whsec_vulnbank_test"                    # A08: hardcoded
 ADMIN_API_KEY = "vb-admin-key-0000-fake"                  # A02: exposed in debug config
+INSTRUCTOR_KEY = os.environ.get("INSTRUCTOR_KEY", "instructor-demo-key")  # gates Academy instructor mode
 LOG_RETENTION_LINES = 25                                  # A09: inadequate retention
 REPORT_POOL_SIZE = 5                                      # A10: leaky resource pool
 APP_VERSION = "1.0.0"

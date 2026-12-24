@@ -13,9 +13,10 @@ from .framework import HTTPError, Response, dispatch, jr, route, serve, text
 from .security import audit
 
 MODULE_NAMES = [
-    "core_auth", "core_banking", "core_content",
-    "a01_access", "a02_misconfig", "a03_supply_chain", "a04_crypto", "a05_injection",
-    "a06_design", "a08_integrity", "a09_logging", "a10_exceptions",
+    # labs-only build: the hands-on challenge engine is self-contained.
+    # (The former banking + OWASP-reference modules were removed; their code
+    # lives in git history / earlier branches if ever needed.)
+    "challenge_api", "challenge_labs",
 ]
 for _m in MODULE_NAMES:
     importlib.import_module(f".modules.{_m}", __package__)
@@ -89,12 +90,9 @@ def main():
         from . import seed
         print("No existing database found, seeding VulnBank lab data...", flush=True)
         seed.reset()
-    if config.EMBED_INTERNAL:
-        from internal import service as internal_service
-        internal_service.start(port=9100, background=True)
-        print("Embedded internal service (SSRF target) listening on 127.0.0.1:9100", flush=True)
     srv = serve(config.BIND_HOST, config.PORT)
-    print(f"{config.BANNER}\nVulnBank listening on http://{config.BIND_HOST}:{config.PORT}", flush=True)
+    print(f"{config.BANNER}\nVulnBank Academy listening on http://{config.BIND_HOST}:{config.PORT}", flush=True)
+    print("Open the hands-on labs at the URL above.", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

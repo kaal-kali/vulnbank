@@ -4,10 +4,18 @@
  * WHY THIS EXISTS: this lab's sandbox has no network access to npm/unpkg/jsdelivr,
  * so the real React package cannot be fetched or built. This file implements just
  * enough of React's programming model (h() instead of JSX, function components,
- * useState/useEffect hooks, a virtual DOM diff, and a Router) for the app below to
- * be built and read exactly like a React SPA. Swapping this file for real React +
- * ReactDOM (`createRoot`) and running the components through a JSX build step is a
- * drop-in change — no component code depends on anything React itself doesn't offer.
+ * useState/useEffect/useMemo/useRef hooks, a virtual-DOM diff, and a Router) for the
+ * app to be built and read exactly like a React SPA. Swapping this file for real
+ * React + ReactDOM is a drop-in change — no component code depends on anything
+ * React itself doesn't offer.
+ *
+ * RECONCILER: unlike a naive "rebuild innerHTML every render" approach, this diffs
+ * the new vnode tree against the previously-rendered one and PATCHES existing DOM
+ * nodes in place. That means a focused <input> keeps the same DOM element across
+ * re-renders, so focus, selection and cursor position survive state updates (the
+ * fix for the "only one character then focus lost" bug). Elements are only created
+ * or destroyed when the tree structure actually changes (different tag/component or
+ * list length), matching React's behaviour.
  */
 (function (global) {
   "use strict";
@@ -15,36 +23,48 @@
   let currentComponent = null;
   let hookIndex = 0;
   const pendingUpdates = new Set();
-  let rafScheduled = false;
+  let scheduled = false;
 
+  // ------------------------------------------------------------------ hyperscript
   function h(type, props, ...children) {
     props = props || {};
     children = children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false);
     return { type, props, children, key: props.key };
   }
 
+  // ------------------------------------------------------------------ hooks
   function useState(initial) {
     const comp = currentComponent;
     const idx = hookIndex++;
-    if (comp.hooks[idx] === undefined) comp.hooks[idx] = typeof initial === "function" ? initial() : initial;
+    if (comp.hooks.length <= idx) comp.hooks[idx] = { value: typeof initial === "function" ? initial() : initial };
+    const slot = comp.hooks[idx];
     const setState = (value) => {
-      comp.hooks[idx] = typeof value === "function" ? value(comp.hooks[idx]) : value;
+      const next = typeof value === "function" ? value(slot.value) : value;
+      if (Object.is(next, slot.value)) return; // no-op, avoids needless re-render
+      slot.value = next;
       scheduleRender(comp);
     };
-    return [comp.hooks[idx], setState];
+    return [slot.value, setState];
+  }
+
+  function useRef(initial) {
+    const comp = currentComponent;
+    const idx = hookIndex++;
+    if (comp.hooks.length <= idx) comp.hooks[idx] = { current: initial };
+    return comp.hooks[idx];
   }
 
   function useEffect(fn, deps) {
     const comp = currentComponent;
     const idx = hookIndex++;
     const prev = comp.hooks[idx];
-    const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i]);
-    if (changed) {
-      comp.hooks[idx] = { deps, cleanup: null };
-      comp.effects.push(() => {
-        if (prev && prev.cleanup) prev.cleanup();
-        comp.hooks[idx].cleanup = fn() || null;
-      });
+    const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+    if (comp.hooks.length <= idx || changed) {
+      const slot = comp.hooks[idx] || { cleanup: null };
+      slot.deps = deps;
+      slot.pendingFn = fn;
+      comp.hooks[idx] = slot;
+      comp.pendingEffects.push(slot);
     }
   }
 
@@ -52,137 +72,238 @@
     const comp = currentComponent;
     const idx = hookIndex++;
     const prev = comp.hooks[idx];
-    if (!prev || !deps || deps.some((d, i) => d !== prev.deps[i])) {
-      comp.hooks[idx] = { value: fn(), deps };
-    }
+    const changed = !prev || !deps || !prev.deps || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+    if (changed) comp.hooks[idx] = { value: fn(), deps };
     return comp.hooks[idx].value;
   }
 
   function scheduleRender(comp) {
-    // setState is called with a component instance; walk up to the root that
-    // owns it (set by renderRoot/renderComponentNode) and re-render from there.
-    const root = comp.root || comp;
-    pendingUpdates.add(root);
-    if (!rafScheduled) {
-      rafScheduled = true;
+    pendingUpdates.add(comp.root || comp);
+    if (!scheduled) {
+      scheduled = true;
       Promise.resolve().then(flush);
     }
   }
 
   function flush() {
-    rafScheduled = false;
+    scheduled = false;
     const roots = Array.from(pendingUpdates);
     pendingUpdates.clear();
     roots.forEach((r) => renderRoot(r));
   }
 
-  // --- a minimal component/dom reconciler (keyed children, prop & text diffing) ---
-  function createDom(vnode) {
-    if (vnode === null || vnode === undefined || typeof vnode === "boolean") {
-      return document.createComment ? document.createComment("empty") : document.createTextNode("");
+  // ------------------------------------------------------------------ DOM props
+  function setProp(el, k, v, old) {
+    if (k === "children" || k === "key" || k === "ref") return;
+    if (k.startsWith("on") && typeof v === "function") {
+      const ev = k.slice(2).toLowerCase();
+      if (old) el.removeEventListener(ev, old);
+      el.addEventListener(ev, v);
+      el.__handlers = el.__handlers || {};
+      el.__handlers[k] = v;
+    } else if (k === "className") {
+      el.className = v == null ? "" : v;
+    } else if (k === "style" && typeof v === "object") {
+      el.style.cssText = "";
+      Object.assign(el.style, v);
+    } else if (k === "dangerouslySetInnerHTML") {
+      const html = v && v.__html != null ? v.__html : "";
+      if (el.__html !== html) { el.innerHTML = html; el.__html = html; } // deliberately unescaped, see usage sites
+    } else if (k === "value" && "value" in el) {
+      // only write when different, so we never stomp the caret while typing
+      if (el.value !== (v == null ? "" : String(v))) el.value = v == null ? "" : v;
+    } else if (k === "checked" && "checked" in el) {
+      el.checked = !!v;
+    } else if (typeof v === "boolean") {
+      if (v) el.setAttribute(k, ""); else el.removeAttribute(k);
+    } else if (v == null) {
+      el.removeAttribute(k);
+    } else {
+      el.setAttribute(k, v);
     }
-    if (typeof vnode === "string" || typeof vnode === "number") return document.createTextNode(String(vnode));
-    if (typeof vnode.type === "function") return renderComponentNode(vnode);
+  }
+
+  function removeProp(el, k, old) {
+    if (k === "children" || k === "key" || k === "ref") return;
+    if (k.startsWith("on") && typeof old === "function") {
+      el.removeEventListener(k.slice(2).toLowerCase(), old);
+      if (el.__handlers) delete el.__handlers[k];
+    } else if (k === "className") el.className = "";
+    else if (k === "dangerouslySetInnerHTML") { el.innerHTML = ""; el.__html = ""; }
+    else if (k === "value" && "value" in el) el.value = "";
+    else el.removeAttribute(k);
+  }
+
+  function updateProps(el, oldProps, newProps) {
+    oldProps = oldProps || {};
+    newProps = newProps || {};
+    for (const k in oldProps) if (!(k in newProps)) removeProp(el, k, oldProps[k]);
+    for (const k in newProps) {
+      const nv = newProps[k], ov = oldProps[k];
+      if (k.startsWith("on")) { setProp(el, k, nv, ov); continue; }
+      if (!Object.is(nv, ov) || k === "value" || k === "checked") setProp(el, k, nv, ov);
+    }
+  }
+
+  // ------------------------------------------------------------------ vnode<->instance tree
+  // A "fiber" is our per-position instance record. It persists across renders at the
+  // same tree position (same parent + index + type), which is what lets us patch the
+  // existing DOM node instead of recreating it.
+  function makeFiber() {
+    return { type: null, key: undefined, props: null, dom: null, children: [],
+             isComponent: false, hooks: [], pendingEffects: [], effectSlots: [], root: null, rendered: null };
+  }
+
+  function createTextDom(v) { return document.createTextNode(v == null ? "" : String(v)); }
+
+  function mountElementDom(vnode) {
     const el = document.createElement(vnode.type);
-    applyProps(el, {}, vnode.props);
-    vnode.children.forEach((c) => el.appendChild(createDom(c)));
-    el.__vnode = vnode;
+    updateProps(el, {}, vnode.props);
+    if (vnode.props && vnode.props.ref) vnode.props.ref.current = el;
     return el;
   }
 
-  function applyProps(el, oldProps, newProps) {
-    Object.keys(oldProps || {}).forEach((k) => {
-      if (k === "children" || k === "key") return;
-      if (!(k in newProps)) {
-        if (k.startsWith("on")) el.removeEventListener(k.slice(2).toLowerCase(), oldProps[k]);
-        else if (k === "className") el.className = "";
-        else if (k === "dangerouslySetInnerHTML") el.innerHTML = "";
-        else el.removeAttribute(k);
-      }
-    });
-    Object.keys(newProps || {}).forEach((k) => {
-      if (k === "children" || k === "key") return;
-      const v = newProps[k];
-      if (k.startsWith("on") && typeof v === "function") {
-        if (oldProps && oldProps[k]) el.removeEventListener(k.slice(2).toLowerCase(), oldProps[k]);
-        el.addEventListener(k.slice(2).toLowerCase(), v);
-      } else if (k === "className") el.className = v;
-      else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
-      else if (k === "value" && "value" in el) el.value = v;
-      else if (k === "checked" && "checked" in el) el.checked = !!v;
-      else if (k === "dangerouslySetInnerHTML") el.innerHTML = v.__html; // deliberately unescaped, see usage sites
-      else if (typeof v === "boolean") { if (v) el.setAttribute(k, ""); else el.removeAttribute(k); }
-      else el.setAttribute(k, v);
-    });
-  }
+  // Reconcile a fiber at a tree position against a new vnode, mutating the DOM.
+  // Returns the fiber (same object reused when compatible).
+  function reconcile(parentDom, fiber, vnode, root) {
+    // normalise primitive/empty vnodes
+    const isEmpty = vnode === null || vnode === undefined || typeof vnode === "boolean";
+    const isText = typeof vnode === "string" || typeof vnode === "number";
 
-  const componentInstances = new WeakMap();
+    if (!fiber) fiber = makeFiber();
 
-  let currentRoot = null;
-  let currentParentInst = null; // the component instance whose body is currently executing
-  let currentChildSlot = 0;     // nth function-component child created during that body
-
-  // Component identity across re-renders is tracked by tree *position*
-  // (owning instance + its nth function-component child + the function
-  // itself), not by vnode object identity -- every render() call produces a
-  // brand new vnode tree (as in real React), so identity has to survive that.
-  function renderComponentNode(vnode) {
-    const parent = currentParentInst;
-    const slot = currentChildSlot++;
-    const siblings = parent ? (parent.childInstances || (parent.childInstances = new Map())) : rootChildInstances;
-    const slotKey = slot + ":" + (vnode.key !== undefined ? vnode.key : "");
-    let inst = siblings.get(slotKey);
-    if (!inst || inst.fn !== vnode.type) {
-      inst = { fn: vnode.type, hooks: [], effects: [], dom: null, root: null, childInstances: null };
-      siblings.set(slotKey, inst);
+    // ---- empty ----
+    if (isEmpty) {
+      replaceWith(parentDom, fiber, null);
+      fiber.type = "#empty"; fiber.dom = fiber.dom || document.createComment("empty");
+      ensureInDom(parentDom, fiber);
+      return fiber;
     }
-    inst.root = currentRoot;
+    // ---- text ----
+    if (isText) {
+      if (fiber.type !== "#text") {
+        teardown(fiber);
+        fiber.type = "#text"; fiber.isComponent = false;
+        fiber.dom = createTextDom(vnode); fiber.children = [];
+      } else if (fiber.dom.nodeValue !== String(vnode)) {
+        fiber.dom.nodeValue = String(vnode);
+      }
+      ensureInDom(parentDom, fiber);
+      return fiber;
+    }
+    // ---- component ----
+    if (typeof vnode.type === "function") {
+      if (fiber.type !== vnode.type || !fiber.isComponent) {
+        teardown(fiber);
+        fiber.type = vnode.type; fiber.isComponent = true; fiber.hooks = [];
+        fiber.childFiber = null;
+      }
+      fiber.key = vnode.key;
+      fiber.root = root;
+      const prevComp = currentComponent, prevIdx = hookIndex;
+      currentComponent = fiber; hookIndex = 0; fiber.pendingEffects = [];
+      const out = vnode.type({ ...vnode.props, children: vnode.children });
+      currentComponent = prevComp; hookIndex = prevIdx;
 
-    const prevParent = currentParentInst, prevSlot = currentChildSlot;
-    currentComponent = inst;
-    hookIndex = 0;
-    currentParentInst = inst;
-    currentChildSlot = 0;
-    const child = inst.fn({ ...vnode.props, children: vnode.children });
-    currentComponent = null;
-    currentParentInst = prevParent;
-    currentChildSlot = prevSlot;
-
-    inst.dom = createDom(child);
-    inst.dom.__inst = inst;
-    inst.lastChild = child;
-    inst.effects.forEach((fx) => fx());
-    inst.effects = [];
-    return inst.dom;
+      fiber.childFiber = reconcile(parentDom, fiber.childFiber, out, root);
+      fiber.dom = fiber.childFiber.dom; // component's DOM is its rendered child's DOM
+      // run effects after the DOM is in place
+      for (const slot of fiber.pendingEffects) {
+        if (slot.cleanup) { try { slot.cleanup(); } catch (e) {} }
+        slot.cleanup = (typeof slot.pendingFn === "function" ? slot.pendingFn() : null) || null;
+      }
+      fiber.pendingEffects = [];
+      return fiber;
+    }
+    // ---- host element ----
+    if (fiber.type !== vnode.type) {
+      teardown(fiber);
+      fiber.type = vnode.type; fiber.isComponent = false;
+      fiber.dom = mountElementDom(vnode); fiber.props = vnode.props; fiber.children = [];
+      ensureInDom(parentDom, fiber);
+      reconcileChildren(fiber.dom, fiber, vnode.children, root);
+      return fiber;
+    }
+    // same element type: patch props + children in place (DOM node reused)
+    updateProps(fiber.dom, fiber.props, vnode.props);
+    if (vnode.props && vnode.props.ref) vnode.props.ref.current = fiber.dom;
+    fiber.props = vnode.props;
+    ensureInDom(parentDom, fiber);
+    if (!(vnode.props && "dangerouslySetInnerHTML" in vnode.props)) {
+      reconcileChildren(fiber.dom, fiber, vnode.children, root);
+    }
+    return fiber;
   }
 
-  let rootChildInstances = new Map();
+  // keyed-ish children reconciliation (keeps element identity per index/key)
+  function reconcileChildren(parentDom, parentFiber, vchildren, root) {
+    const old = parentFiber.children || [];
+    const next = [];
+    // build index of old fibers by key for simple keyed reuse
+    const oldByKey = new Map();
+    old.forEach((f, i) => { const k = f && f.key != null ? "k:" + f.key : "i:" + i; oldByKey.set(k, f); });
 
+    for (let i = 0; i < vchildren.length; i++) {
+      const vc = vchildren[i];
+      const vkey = vc && typeof vc === "object" && vc.key != null ? "k:" + vc.key : "i:" + i;
+      let reuse = oldByKey.get(vkey);
+      if (reuse) oldByKey.delete(vkey);
+      const fiber = reconcile(parentDom, reuse || null, vc, root);
+      next.push(fiber);
+    }
+    // remove leftover old fibers
+    oldByKey.forEach((f) => teardown(f, true));
+    // ensure correct order in the DOM
+    parentFiber.children = next;
+    let refNode = null;
+    for (let i = next.length - 1; i >= 0; i--) {
+      const node = next[i].dom;
+      if (node && node.parentNode === parentDom) {
+        if (node.nextSibling !== refNode) parentDom.insertBefore(node, refNode);
+      } else if (node) {
+        parentDom.insertBefore(node, refNode);
+      }
+      refNode = node || refNode;
+    }
+  }
+
+  function ensureInDom(parentDom, fiber) {
+    if (fiber.dom && fiber.dom.parentNode !== parentDom) parentDom.appendChild(fiber.dom);
+  }
+
+  function replaceWith(parentDom, fiber, _n) {
+    if (fiber.dom && fiber.type && fiber.type !== "#empty") teardown(fiber);
+  }
+
+  function teardown(fiber, removeDom) {
+    if (!fiber) return;
+    // run effect cleanups for component fibers
+    if (fiber.isComponent) {
+      (fiber.hooks || []).forEach((hslot) => { if (hslot && typeof hslot.cleanup === "function") { try { hslot.cleanup(); } catch (e) {} } });
+      if (fiber.childFiber) teardown(fiber.childFiber, removeDom);
+    }
+    (fiber.children || []).forEach((c) => teardown(c, false));
+    if (removeDom && fiber.dom && fiber.dom.parentNode) fiber.dom.parentNode.removeChild(fiber.dom);
+    fiber.children = [];
+  }
+
+  // ------------------------------------------------------------------ roots
   function renderRoot(root) {
-    const parent = root.container;
-    const prevRoot = currentRoot, prevParent = currentParentInst, prevSlot = currentChildSlot;
-    currentRoot = root;
-    currentParentInst = null;
-    currentChildSlot = 0;
-    rootChildInstances = root.childInstances || (root.childInstances = new Map());
-    const child = root.render();
-    const dom = createDom(child);
-    currentRoot = prevRoot;
-    currentParentInst = prevParent;
-    currentChildSlot = prevSlot;
-    parent.innerHTML = "";
-    parent.appendChild(dom);
+    root.rootFiber = reconcile(root.container, root.rootFiber, root.vnode(), root);
+    // make sure the root fiber's DOM is actually attached
+    if (root.rootFiber.dom && root.rootFiber.dom.parentNode !== root.container) {
+      root.container.appendChild(root.rootFiber.dom);
+    }
   }
 
   function render(vnodeFactory, container) {
-    const root = { render: vnodeFactory, container, childInstances: new Map() };
+    const root = { vnode: vnodeFactory, container, rootFiber: null };
+    root.root = root;
     renderRoot(root);
-    return {
-      update: () => renderRoot(root),
-    };
+    return { update: () => renderRoot(root) };
   }
 
-  // --- tiny hash router ---
+  // ------------------------------------------------------------------ hash router
   function useHashRoute() {
     const [route, setRoute] = useState(() => location.hash.slice(1) || "/");
     useEffect(() => {
@@ -193,14 +314,11 @@
     return route;
   }
 
-  function navigate(path) {
-    location.hash = path;
-  }
+  function navigate(path) { location.hash = path; }
 
-  global.MiniReact = { h, useState, useEffect, useMemo, render, useHashRoute, navigate, scheduleRender };
-  // Classic <script> tags share one top-level scope, so every page module can
-  // safely use these as plain globals instead of each re-declaring its own
-  // `const { h, ... } = window.MiniReact` (which would collide across files).
+  global.MiniReact = { h, useState, useEffect, useMemo, useRef, render, useHashRoute, navigate, scheduleRender };
+  // classic <script> tags share one top-level scope; expose the API as globals so
+  // page modules can use them without each re-declaring `const { h } = ...`.
   global.h = h; global.useState = useState; global.useEffect = useEffect; global.useMemo = useMemo;
-  global.render = render; global.useHashRoute = useHashRoute; global.navigate = navigate;
+  global.useRef = useRef; global.render = render; global.useHashRoute = useHashRoute; global.navigate = navigate;
 })(window);

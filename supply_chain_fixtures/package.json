@@ -1,7 +1,0 @@
-{
-  "name": "vulnbank-frontend-fixture",
-  "version": "1.0.0",
-  "description": "FIXTURE for SCA scanners. Not installed or built by the lab.",
-  "dependencies": { "lodash": "4.17.15" },
-  "scripts": { "postinstall": "echo 'fixture only: unreviewed install scripts are a supply-chain risk'" }
-}

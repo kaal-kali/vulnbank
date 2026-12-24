@@ -137,90 +137,121 @@ async function executeLab(vuln, setOutput, setBusy) {
   }
 }
 
-// ---- OWASP sidebar (persistent, all 10 categories) -------------------------
+// All 10 category names, always available (not dependent on the static data file).
+window.OWASP_CAT_NAMES = {
+  A01: "Broken Access Control", A02: "Security Misconfiguration", A03: "Software Supply Chain Failures",
+  A04: "Cryptographic Failures", A05: "Injection", A06: "Insecure Design", A07: "Authentication Failures",
+  A08: "Software or Data Integrity Failures", A09: "Security Logging and Alerting Failures",
+  A10: "Mishandling of Exceptional Conditions",
+};
+const OWASP_ORDER = ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"];
+
+// ---- OWASP sidebar (persistent, all 10 categories, live lab counts) --------
 function OwaspSidebar(props) {
-  const cats = owaspCats();
+  const [counts, setCounts] = useState(null);
+  useEffect(() => {
+    Academy.api("GET", "/api/challenges").then((r) => {
+      const by = {};
+      ((r.data && r.data.challenges) || []).forEach((c) => { by[c.owasp] = (by[c.owasp] || 0) + 1; });
+      setCounts(by);
+    });
+  }, []);
   return h("nav", { className: "owasp-sidebar" },
-    h("div", { className: "brand" }, h("span", { className: "brand-mark" }, "VB"), h("span", null, "OWASP 2025")),
+    h("a", { href: "#/owasp", className: "brand", style: { textDecoration: "none" } },
+      h("span", { className: "brand-mark" }, "VB"), h("span", null, "OWASP 2025 Academy")),
     h("a", { href: "#/owasp", className: "owasp-nav-link" + (props.active === "home" ? " active" : "") },
       h("span", { className: "nav-icon" }, "\u2302"), "Dashboard"),
     h("a", { href: "#/academy", className: "owasp-nav-link" + (props.active === "academy" ? " active" : "") },
-      h("span", { className: "nav-icon" }, "\u2691"), "Hands-On Labs"),
-    h("a", { href: "#/academy/instructor", className: "owasp-nav-link" },
+      h("span", { className: "nav-icon" }, "\u2691"), "All Labs"),
+    h("a", { href: "#/academy/instructor", className: "owasp-nav-link" + (props.active === "instructor" ? " active" : "") },
       h("span", { className: "nav-icon" }, "\u2699"), "Instructor Dashboard"),
     h("div", { className: "owasp-nav-section" }, "Top 10 Categories"),
-    cats.map((c) => h("a", {
-      key: c.id, href: "#/owasp/" + c.slug,
-      className: "owasp-nav-link" + (props.active === c.slug ? " active" : ""),
-    }, h("span", { className: "owasp-code" }, c.id), h("span", { className: "owasp-nav-name" }, c.name),
-       h("span", { className: "owasp-count" }, c.vulns.length))),
-    h("div", { className: "owasp-nav-section" }, "Banking App"),
-    h("a", { href: "#/dashboard", className: "owasp-nav-link" }, h("span", { className: "nav-icon" }, "\u25A4"), "Open VulnBank app"),
+    OWASP_ORDER.map((code) => h("a", {
+      key: code, href: "#/owasp/" + code.toLowerCase(),
+      className: "owasp-nav-link" + (props.active === code.toLowerCase() ? " active" : ""),
+    }, h("span", { className: "owasp-code" }, code),
+       h("span", { className: "owasp-nav-name" }, window.OWASP_CAT_NAMES[code]),
+       counts && h("span", { className: "owasp-count" }, counts[code] || 0))),
     h("div", { className: "sidebar-footer" }, h("div", { className: "lab-badge" }, "INTENTIONALLY VULNERABLE LAB")),
   );
 }
 
-// ---- dashboard -------------------------------------------------------------
+// ---- dashboard (live, lab-driven) ------------------------------------------
 function OwaspDashboard() {
   const [q, setQ] = useState("");
-  const cats = owaspCats();
-  const totalVulns = cats.reduce((s, c) => s + c.vulns.length, 0);
-  const totalLabs = cats.reduce((s, c) => s + c.vulns.filter((v) => v.lab).length, 0);
-  const completed = LabProgress.count();
-  const allVulns = cats.flatMap((c) => c.vulns.map((v) => ({ v, c })));
-  const matches = q.trim()
-    ? allVulns.filter(({ v, c }) => (v.name + " " + v.id + " " + c.name + " " + (v.affected || "") + " " + (v.endpoint || "")).toLowerCase().includes(q.toLowerCase()))
-    : [];
+  const [data, setData] = useState(null);
+  useEffect(() => { Academy.api("GET", "/api/challenges").then((r) => setData(r.data)); }, []);
+  if (!data) return h("div", { className: "owasp-content" }, h("h1", { className: "page-title" }, "OWASP Top 10:2025 Academy"), h("p", { className: "muted" }, "Loading..."));
+
+  const labs = data.challenges || [];
+  const solved = labs.filter((l) => l.status === "solved").length;
+  const byCat = {};
+  labs.forEach((l) => { (byCat[l.owasp] = byCat[l.owasp] || []).push(l); });
+  const matches = q.trim() ? labs.filter((l) => (l.title + " " + l.id + " " + l.owasp + " " + (window.OWASP_CAT_NAMES[l.owasp] || "")).toLowerCase().includes(q.toLowerCase())) : [];
 
   return h("div", { className: "owasp-content" },
-    h("h1", { className: "page-title" }, "OWASP Top 10:2025 Security Testing Portal"),
-    h("p", { className: "muted" }, "Interactive, intentionally vulnerable banking lab. Pick a category on the left, open a vulnerability, read its walkthrough, and click Launch Lab to run the exploit against the live app."),
+    h("h1", { className: "page-title" }, "OWASP Top 10:2025 Hands-On Academy"),
+    h("p", { className: "muted" }, "Pick a category on the left to see its labs. Open a lab, exploit it yourself with the browser / Burp / curl, and submit the flag - completion is validated by the server."),
     h("div", { className: "stat-grid" },
-      h(StatCard, { label: "OWASP categories", value: cats.length }),
-      h(StatCard, { label: "Vulnerability scenarios", value: totalVulns }),
-      h(StatCard, { label: "Practical labs", value: totalLabs }),
-      h(StatCard, { label: "Completed labs", value: completed, sub: (totalLabs - completed) + " pending" }),
+      h(StatCard, { label: "OWASP categories", value: OWASP_ORDER.length }),
+      h(StatCard, { label: "Hands-on labs", value: labs.length }),
+      h(StatCard, { label: "Solved", value: solved, sub: (labs.length - solved) + " remaining" }),
+      h(StatCard, { label: "Mode", value: data.instructor_mode ? "Instructor" : "Student" }),
     ),
     h("div", { className: "panel" },
       h("h3", null, "Global search"),
-      h("input", { placeholder: "Search vulnerabilities by name, id, endpoint...", value: q, onInput: (e) => setQ(e.target.value), style: { width: "100%" } }),
+      h("input", { placeholder: "Search labs by name, id, category...", value: q, onInput: (e) => setQ(e.target.value), style: { width: "100%" } }),
       q.trim() && h("div", { className: "search-results" },
         matches.length === 0 ? h("p", { className: "muted" }, "No matches.") :
-          matches.slice(0, 20).map(({ v, c }) => h("a", {
-            key: v.id, className: "search-hit", href: `#/owasp/${c.slug}/${v.slug}`,
-          }, h("span", { className: "badge" }, v.id), " ", v.name, h("span", { className: "muted" }, "  " + c.name))))),
+          matches.slice(0, 25).map((l) => h("a", { key: l.id, className: "search-hit", href: "#/lab/" + l.id },
+            h("span", { className: "badge" }, l.owasp), " ", l.title, h("span", { className: "muted" }, "  " + (window.OWASP_CAT_NAMES[l.owasp] || "")))))),
     h("div", { className: "panel" },
       h("h3", null, "Category-wise progress"),
-      cats.map((c) => {
-        const labsN = c.vulns.filter((v) => v.lab).length;
-        const done = c.vulns.filter((v) => v.lab && LabProgress.has(v.id)).length;
-        const pct = labsN ? Math.round((done / labsN) * 100) : 0;
-        return h("a", { key: c.id, className: "progress-row", href: "#/owasp/" + c.slug },
-          h("span", { className: "progress-code" }, c.id),
-          h("span", { className: "progress-name" }, c.name),
+      OWASP_ORDER.map((code) => {
+        const cl = byCat[code] || [];
+        const done = cl.filter((l) => l.status === "solved").length;
+        const pct = cl.length ? Math.round((done / cl.length) * 100) : 0;
+        return h("a", { key: code, className: "progress-row", href: "#/owasp/" + code.toLowerCase() },
+          h("span", { className: "progress-code" }, code),
+          h("span", { className: "progress-name" }, window.OWASP_CAT_NAMES[code]),
           h("span", { className: "progress-bar-wrap" }, h("span", { className: "progress-bar", style: { width: pct + "%" } })),
-          h("span", { className: "progress-pct" }, `${done}/${labsN}`));
+          h("span", { className: "progress-pct" }, `${done}/${cl.length}`));
       })),
   );
 }
 
 // ---- category page ---------------------------------------------------------
+// Data-driven from the live backend: clicking a category shows every HANDS-ON
+// lab for that OWASP category as a card that opens the real lab workspace.
+const CODE = (slug) => (slug || "").toUpperCase();  // "a01" -> "A01"
+
 function OwaspCategoryPage(props) {
-  const c = findCat(props.slug);
-  if (!c) return h("div", { className: "owasp-content" }, h("h1", null, "Unknown category"));
+  const code = CODE(props.slug);
+  const [labs, setLabs] = useState(null);
+  useEffect(() => {
+    Academy.api("GET", "/api/challenges").then((r) => {
+      const all = (r.data && r.data.challenges) || [];
+      setLabs(all.filter((x) => x.owasp === code));
+    });
+  }, [props.slug]);
+
+  const name = (window.OWASP_CAT_NAMES && window.OWASP_CAT_NAMES[code]) || code;
+  if (!labs) return h("div", { className: "owasp-content" }, h("h1", { className: "page-title" }, code + " - " + name), h("p", { className: "muted" }, "Loading labs..."));
+
   return h("div", { className: "owasp-content" },
     h("div", { className: "cat-header" },
-      h("span", { className: "cat-badge" }, c.code),
-      h("h1", { className: "page-title", style: { margin: "6px 0" } }, c.name)),
-    h("p", { className: "cat-summary" }, c.summary),
-    h("div", { className: "vuln-grid" },
-      c.vulns.map((v) => h("a", { key: v.id, className: "vuln-card", href: `#/owasp/${c.slug}/${v.slug}` },
-        h("div", { className: "vuln-card-top" },
-          h("span", { className: "badge" }, v.id),
-          v.lab && h("span", { className: "lab-chip" + (LabProgress.has(v.id) ? " done" : "") }, LabProgress.has(v.id) ? "\u2713 lab done" : "lab")),
-        h("div", { className: "vuln-card-name" }, v.name),
-        h("div", { className: "vuln-card-desc" }, v.description.slice(0, 120) + (v.description.length > 120 ? "..." : "")),
-        h("div", { className: "vuln-card-meta" }, h("code", null, v.method + " " + v.endpoint))))),
+      h("span", { className: "cat-badge" }, code + ":2025"),
+      h("h1", { className: "page-title", style: { margin: "6px 0" } }, name)),
+    h("p", { className: "cat-summary" }, labs.length + " hands-on lab(s) in this category. Open one, exploit it yourself, and submit the flag - the server validates your work."),
+    labs.length === 0
+      ? h("p", { className: "muted" }, "No labs in this category yet.")
+      : h("div", { className: "vuln-grid" }, labs.map((v) => h("a", { key: v.id, className: "vuln-card", href: "#/lab/" + v.id },
+          h("div", { className: "vuln-card-top" },
+            diffBadge(v.difficulty),
+            statusChip(v.status)),
+          h("div", { className: "vuln-card-name" }, v.title),
+          h("div", { className: "vuln-card-desc" }, v.objective),
+          h("div", { className: "vuln-card-meta" }, h("span", { className: "btn small primary" }, "Open lab \u2192"))))),
   );
 }
 

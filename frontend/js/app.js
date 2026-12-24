@@ -72,10 +72,18 @@ function App() {
       h("div", { className: "main-area" }, h("main", { className: "content" }, owaspPage)));
   }
 
-  // VulnBank Academy: hands-on challenge workspaces. Own layout + OWASP sidebar.
+  // A lab workspace opened from a category page. Keeps the OWASP sidebar so the
+  // category list never disappears while a lab is open (requirement Part 2).
+  if (segs[0] === "lab" && segs[1]) {
+    return h("div", { className: "app-shell owasp-shell" },
+      h(OwaspSidebar, { active: "home" }),
+      h("div", { className: "main-area" }, h("main", { className: "content" }, h(ChallengeWorkspace, { id: segs[1] }))));
+  }
+
+  // VulnBank Academy: hands-on challenge catalogue + instructor dashboard.
   if (segs[0] === "academy") {
     let page, active = "academy";
-    if (segs[1] === "instructor") { page = h(InstructorDashboard, {}); }
+    if (segs[1] === "instructor") { page = h(InstructorDashboard, {}); active = "instructor"; }
     else if (segs[1]) { page = h(ChallengeWorkspace, { id: segs[1] }); }
     else { page = h(AcademyHome, {}); }
     return h("div", { className: "app-shell owasp-shell" },

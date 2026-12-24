@@ -114,7 +114,7 @@ def nosql_login(req):
 
 # ================================================================= A05 Stored XSS (admin-bot verified)
 @route("POST", "/api/lab/stored-xss-support/ticket", "Submit a support ticket (stored XSS lab)", tag="lab", doc=False,
-       body={"subject": "Help", "message": "<payload>"})
+       body={"subject": "Help", "message": "your message here"})
 def xss_ticket_submit(req):
     d = req.data()
     student = student_name(req)
@@ -412,3 +412,565 @@ def race_balance(req):
     s = student_name(req)
     credits = db.one("SELECT COUNT(*) AS n FROM challenge_events WHERE student=? AND challenge_id='race-coupon' AND kind='redeem'", (s,))["n"]
     return {"balance": credits * 50, "redemptions": credits}
+
+
+# ================================================================= A02 misconfig: debug endpoint
+@route("GET", "/api/lab/misconfig-debug/debug", "Exposed debug endpoint (misconfig lab)", tag="lab", doc=False)
+def misconfig_debug(req):
+    # VULN: unauthenticated debug surface dumps internal config incl. a secret
+    mark_solved(student_name(req), "misconfig-debug")  # discovering it is the objective
+    return {"debug": True, "env": "production", "config": {
+        "db": "sqlite:///lab.db", "jwt_secret": "leaked-123", "flag": FLAG("misconfig-debug")}}
+
+
+# ================================================================= A03 dependency confusion
+@route("GET", "/api/lab/supply-depconfusion/resolve", "Package resolver (dependency confusion lab)", tag="lab", doc=False)
+def supply_resolve(req):
+    name = req.query.get("name", "")
+    registries = {"vulnbank-internal": {"vb-internal-utils": "1.2.0"},
+                  "community-mirror (untrusted)": {"vb-internal-utils": "99.0.0"}}
+    cands = [(repo, pk[name]) for repo, pk in registries.items() if name in pk]
+    if not cands:
+        raise HTTPError(404, "Package not found")
+    # VULN: highest version wins across trust boundaries
+    best = max(cands, key=lambda c: tuple(int(x) for x in c[1].split(".")))
+    out = {"name": name, "candidates": [{"repo": r, "version": v} for r, v in cands],
+           "resolved": {"repo": best[0], "version": best[1]}}
+    if "untrusted" in best[0]:
+        mark_solved(student_name(req), "supply-depconfusion")
+        out["flag"] = FLAG("supply-depconfusion")
+    return out
+
+
+# ================================================================= A04 weak hash crack
+@route("GET", "/api/lab/crypto-md5/dump", "Leaked password hashes (weak crypto lab)", tag="lab", doc=False)
+def crypto_dump(req):
+    # admin password is 'sunshine' (a common wordlist entry); flag is that word
+    return {"note": "Leaked users table (unsalted MD5).", "users": [
+        {"username": "admin", "md5": hashlib.md5(b"sunshine").hexdigest()},
+        {"username": "bob", "md5": hashlib.md5(b"qwerty").hexdigest()},
+    ]}
+
+
+# ================================================================= A08 unverified webhook
+@route("POST", "/api/lab/integrity-webhook/notify", "Payment webhook (integrity lab)", tag="lab", doc=False,
+       body={"event": "payment.succeeded", "account": "you", "amount": 5000})
+def integrity_webhook(req):
+    d = req.data()
+    sig = req.headers.get("X-Signature", "")
+    s = student_name(req)
+    # VULN: signature never verified; amount trusted
+    credited = 0
+    if d.get("event") == "payment.succeeded":
+        credited = float(d.get("amount", 0) or 0)
+        db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+              (s, "integrity-webhook", "credit", f"amount={credited}", now()))
+    total = sum(float((r["detail"] or "amount=0").split("=")[1]) for r in
+                db.q("SELECT detail FROM challenge_events WHERE student=? AND challenge_id='integrity-webhook' AND kind='credit'", (s,)))
+    out = {"received": True, "signature_present": bool(sig), "signature_verified": False, "balance": total}
+    if total > 1000:
+        mark_solved(s, "integrity-webhook")
+        out["flag"] = FLAG("integrity-webhook"); out["solved"] = True
+    return out
+
+
+# ================================================================= A09 logging failures
+@route("POST", "/api/lab/logging-bypass/promote", "Silent privilege change (logging lab)", tag="lab", doc=False)
+def logging_promote(req):
+    # VULN: privileged action performed with NO audit log entry
+    s = student_name(req)
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "logging-bypass", "promote_silent", "role->admin (unlogged)", now()))
+    return {"promoted": True, "role": "admin", "note": "No audit entry was written for this action."}
+
+
+@route("POST", "/api/lab/logging-bypass/log", "Client log sink (log-injection lab)", tag="lab", doc=False,
+       body={"event": "something happened"})
+def logging_sink(req):
+    s = student_name(req)
+    event = str(req.data().get("event", ""))
+    # VULN: raw text written to the log; CRLF forges extra lines
+    has_crlf = "\n" in event or "\r" in event
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "logging-bypass", "client_log", event[:300], now()))
+    out = {"logged": True, "crlf_detected": has_crlf}
+    if has_crlf:
+        mark_solved(s, "logging-bypass")
+        out["flag"] = FLAG("logging-bypass"); out["solved"] = True
+    return out
+
+
+@route("GET", "/api/lab/logging-bypass/audit", "Audit log view (logging lab)", tag="lab", doc=False)
+def logging_audit(req):
+    s = student_name(req)
+    rows = db.q("SELECT kind, detail, created_at FROM challenge_events WHERE student=? AND challenge_id='logging-bypass' AND kind!='solved'", (s,))
+    # the silent promotion is intentionally absent from any "security" view
+    return {"audit_entries": [r for r in rows if r["kind"] == "client_log"],
+            "note": "Privileged actions like promote are NOT recorded here."}
+
+
+# ================================================================= A10 fail-open auth
+@route("GET", "/api/lab/exception-failopen/resource", "Protected resource (fail-open lab)", tag="lab", doc=False)
+def failopen_resource(req):
+    authz = req.headers.get("Authorization", "")
+    try:
+        if not authz:
+            raise ValueError("missing header")
+        ok = authz.strip() == "Bearer good"
+    except Exception:
+        ok = True  # VULN: fail-open
+    if not ok:
+        raise HTTPError(401, "Unauthorized")
+    out = {"access": "granted"}
+    # solved when access granted WITHOUT the valid token (i.e. via the fail-open path)
+    if authz.strip() != "Bearer good":
+        mark_solved(student_name(req), "exception-failopen")
+        out["flag"] = FLAG("exception-failopen"); out["solved"] = True
+    return out
+
+
+# ============================================================================
+# Expanded lab endpoints (one isolated, server-validated endpoint set per new
+# challenge added in challenges.py). All state is per-student / isolated; no
+# payloads are pre-populated; completion is server-side only.
+# ============================================================================
+from ..simulators import ldap_search  # reuse the simulated directory
+from ..aes_lab import ecb_encrypt
+
+# ---- A01 idor-transaction ----
+@route("GET", "/api/lab/idor-transaction/txn/<int:id>", "Transaction lookup (IDOR lab)", tag="lab", doc=False)
+def lab_idor_txn(req, id):
+    txns = {5000: {"owner": "you@lab", "amount": 12.5, "note": "your coffee"},
+            5001: {"owner": "victim@lab", "amount": 9000, "note": "Closing note: " + FLAG("idor-transaction")},
+            5002: {"owner": "other@lab", "amount": 42, "note": "lunch"}}
+    t = txns.get(id)
+    if not t:
+        raise HTTPError(404, "Transaction not found")
+    return {"id": id, **t}  # VULN: no ownership check
+
+# ---- A01 forced-browsing ----
+@route("GET", "/api/lab/forced-browsing/home", "Public home (forced browsing lab)", tag="lab", doc=False)
+def lab_fb_home(req):
+    return {"page": "home", "links": ["/home", "/profile"], "note": "Nothing secret here."}
+@route("GET", "/api/lab/forced-browsing/admin-report", "Unlinked admin report (forced browsing lab)", tag="lab", doc=False)
+def lab_fb_admin(req):
+    mark_solved(student_name(req), "forced-browsing")  # VULN: no auth, unlinked
+    return {"page": "admin-report", "flag": FLAG("forced-browsing")}
+
+# ---- A01 path-traversal ----
+@route("GET", "/api/lab/path-traversal/view", "Document viewer (path traversal lab)", tag="lab", doc=False)
+def lab_pt(req):
+    name = req.query.get("file", "")
+    VFS = {"documents/statement.txt": "Your statement. Nothing secret.",
+           "secret/flag.txt": FLAG("path-traversal")}
+    # VULN: naive join + normalize that still allows climbing out of documents/
+    base = "documents/"
+    joined = base + name
+    norm = []
+    for part in joined.split("/"):
+        if part == "..":
+            if norm:
+                norm.pop()
+        elif part not in ("", "."):
+            norm.append(part)
+    path = "/".join(norm)
+    if path in VFS:
+        return {"file": path, "content": VFS[path]}
+    raise HTTPError(404, "File not found", resolved=path)
+
+# ---- A01 ssrf-fetch ----
+@route("POST", "/api/lab/ssrf-fetch/import", "Import from URL (SSRF lab)", tag="lab", doc=False, body={"url": "http://example.com"})
+def lab_ssrf(req):
+    url = str(req.data().get("url", ""))
+    # simulated internal service only reachable server-side
+    if "internal/admin" in url or url.startswith("http://internal") or "169.254.169.254" in url:
+        mark_solved(student_name(req), "ssrf-fetch")
+        return {"fetched": url, "status": 200, "body": {"internal_admin": True, "flag": FLAG("ssrf-fetch")}, "solved": True}
+    if url.startswith("http://") or url.startswith("https://"):
+        return {"fetched": url, "status": 200, "body": "public page content"}
+    raise HTTPError(400, "Invalid URL")
+
+# ---- A01 missing-method-authz ----
+_MMA = {1: {"owner": "victim", "data": "record one"}}
+@route("GET", "/api/lab/missing-method-authz/record/<int:id>", "Read record (method authz lab)", tag="lab", doc=False)
+def lab_mma_get(req, id):
+    r = _MMA.get(id)
+    if not r:
+        raise HTTPError(404, "Not found")
+    return {"id": id, **r}
+@route("DELETE", "/api/lab/missing-method-authz/record/<int:id>", "Delete record (method authz lab)", tag="lab", doc=False)
+def lab_mma_del(req, id):
+    mark_solved(student_name(req), "missing-method-authz")  # VULN: no authz on DELETE
+    return {"deleted": id, "flag": FLAG("missing-method-authz"), "solved": True}
+
+# ---- A02 cors-misconfig ----
+@route("GET", "/api/lab/cors-misconfig/account", "Account API (CORS lab)", tag="lab", doc=False)
+def lab_cors(req):
+    origin = req.headers.get("Origin")
+    out = {"account": "VB-1001", "balance": 100}
+    headers = []
+    if origin:  # VULN: reflect any origin + credentials
+        headers = [("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Credentials", "true")]
+        if "evil" in origin or (origin not in ("http://127.0.0.1:8000", "http://localhost:8000")):
+            mark_solved(student_name(req), "cors-misconfig")
+            out["flag"] = FLAG("cors-misconfig"); out["reflected_origin"] = origin
+    return Response(jr(out).body, 200, "application/json", headers=headers)
+
+# ---- A02 dir-listing ----
+@route("GET", "/api/lab/dir-listing/files/", "Directory index (dir listing lab)", tag="lab", doc=False)
+def lab_dl_index(req):
+    files = ["welcome.txt", "backup.txt"]
+    rows = "".join(f"<li><a href='/api/lab/dir-listing/files/{f}'>{f}</a></li>" for f in files)
+    return html(f"<html><body><h1>Index of /files/</h1><ul>{rows}</ul></body></html>")
+@route("GET", "/api/lab/dir-listing/files/<name>", "Serve file (dir listing lab)", tag="lab", doc=False)
+def lab_dl_file(req, name):
+    data = {"welcome.txt": "Welcome.", "backup.txt": "DB backup. " + FLAG("dir-listing")}
+    if name not in data:
+        raise HTTPError(404, "No such file")
+    return text(data[name])
+
+# ---- A02 default-creds ----
+@route("POST", "/api/lab/default-creds/login", "Admin console login (default creds lab)", tag="lab", doc=False, body={"username": "admin", "password": "admin"})
+def lab_defcred(req):
+    d = req.data()
+    if d.get("username") == "admin" and d.get("password") == "admin":  # VULN: default creds
+        mark_solved(student_name(req), "default-creds")
+        return {"authenticated": True, "flag": FLAG("default-creds"), "solved": True}
+    raise HTTPError(401, "Invalid credentials")
+
+# ---- A02 verbose-errors ----
+@route("GET", "/api/lab/verbose-errors/lookup", "Lookup (verbose error lab)", tag="lab", doc=False)
+def lab_verr(req):
+    idv = req.query.get("id", "")
+    try:
+        n = int(idv)
+        return {"id": n, "name": "Account " + str(n)}
+    except ValueError:
+        # VULN: verbose error leaks internal config incl. the flag
+        raise HTTPError(500, "ValueError converting id", trace=["lookup(id)", "int(id)"],
+                        config={"db": "sqlite:///lab.db", "debug_flag": FLAG("verbose-errors")})
+
+# ---- A04 ecb-pattern ----
+@route("POST", "/api/lab/ecb-pattern/encrypt", "Encrypt (ECB lab)", tag="lab", doc=False, body={"plaintext": "AAAA..."})
+def lab_ecb(req):
+    pt = str(req.data().get("plaintext", "")).encode()
+    ct = ecb_encrypt(pt, b"VULNBANK_KEY_16!")
+    blocks = [ct[i:i + 16].hex() for i in range(0, len(ct), 16)]
+    repeated = len(blocks) != len(set(blocks))
+    out = {"ciphertext_blocks": blocks, "repeated_blocks_detected": repeated}
+    if repeated:  # student demonstrated ECB structure leak
+        mark_solved(student_name(req), "ecb-pattern")
+        out["flag"] = FLAG("ecb-pattern"); out["solved"] = True
+    return out
+
+# ---- A04 hardcoded-key ----
+_HK_KEY = b"leaked-hardcoded-key-123"
+@route("GET", "/api/lab/hardcoded-key/debug", "Debug (hardcoded key lab)", tag="lab", doc=False)
+def lab_hk_debug(req):
+    return {"signing_key": _HK_KEY.decode(), "algo": "HMAC-SHA256", "format": "b64url(header).b64url(payload).b64url(hmac)"}
+@route("GET", "/api/lab/hardcoded-key/token", "Issue token (hardcoded key lab)", tag="lab", doc=False)
+def lab_hk_token(req):
+    h = _b64u({"alg": "HS256"}); p = _b64u({"role": "user"})
+    sig = base64.urlsafe_b64encode(hmac.new(_HK_KEY, f"{h}.{p}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+    return {"token": f"{h}.{p}.{sig}"}
+@route("POST", "/api/lab/hardcoded-key/verify", "Verify token (hardcoded key lab)", tag="lab", doc=False, body={"token": "..."})
+def lab_hk_verify(req):
+    tok = str(req.data().get("token", ""))
+    try:
+        h, p, s = tok.split(".")
+        expected = base64.urlsafe_b64encode(hmac.new(_HK_KEY, f"{h}.{p}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        if not hmac.compare_digest(expected, s):
+            raise HTTPError(401, "Bad signature")
+        claims = json.loads(_unb64u(p))
+    except HTTPError:
+        raise
+    except Exception:
+        raise HTTPError(400, "Malformed token")
+    if claims.get("role") == "admin":
+        mark_solved(student_name(req), "hardcoded-key")
+        return {"admin": True, "flag": FLAG("hardcoded-key"), "solved": True}
+    return {"admin": False, "note": "Forge an admin token with the leaked key."}
+
+# ---- A04 plaintext-store ----
+@route("GET", "/api/lab/plaintext-store/profile", "Profile (plaintext PII lab)", tag="lab", doc=False)
+def lab_plaintext(req):
+    user = req.query.get("user", "you")
+    profiles = {"you": {"name": "You", "ssn": "000-00-0000", "note": "ok"},
+                "victim": {"name": "Victim", "ssn": "123-45-6789", "note": FLAG("plaintext-store")}}
+    p = profiles.get(user)
+    if not p:
+        raise HTTPError(404, "No such user")
+    return {"user": user, **p}  # VULN: plaintext + no authz
+
+# ---- A04 insecure-random ----
+import random as _random
+@route("GET", "/api/lab/insecure-random/issue", "Issue reset token (insecure RNG lab)", tag="lab", doc=False)
+def lab_rand_issue(req):
+    seed = int(time.time())
+    _random.seed(seed)
+    token = _random.randint(100000, 999999)
+    # store nothing secret; the point is reproducibility from the clock seed
+    return {"message": "Reset token sent (numeric, 6 digits).", "seed_hint": "server clock (seconds)", "server_time": seed}
+@route("POST", "/api/lab/insecure-random/redeem", "Redeem reset token (insecure RNG lab)", tag="lab", doc=False, body={"token": 0})
+def lab_rand_redeem(req):
+    try:
+        tok = int(req.data().get("token"))
+    except (TypeError, ValueError):
+        raise HTTPError(400, "token must be numeric")
+    # valid tokens are any reproducible from a recent clock second (+-3s window)
+    now_s = int(time.time())
+    valid = set()
+    for s in range(now_s - 3, now_s + 1):
+        _random.seed(s); valid.add(_random.randint(100000, 999999))
+    if tok in valid:
+        mark_solved(student_name(req), "insecure-random")
+        return {"redeemed": True, "flag": FLAG("insecure-random"), "solved": True}
+    raise HTTPError(401, "Invalid token")
+
+# ---- A05 sqli-union ----
+@route("GET", "/api/lab/sqli-union/search", "Product search (UNION SQLi lab)", tag="lab", doc=False)
+def lab_sqli_union(req):
+    q = req.query.get("q", "")
+    # ensure a secrets table exists with the flag
+    try:
+        db.ex("CREATE TABLE IF NOT EXISTS lab_union_secrets (name TEXT, value TEXT)")
+        if not db.one("SELECT 1 FROM lab_union_secrets LIMIT 1"):
+            db.ex("INSERT INTO lab_union_secrets (name,value) VALUES ('flag',?)", (FLAG("sqli-union"),))
+    except Exception:
+        pass
+    sql = f"SELECT name, price FROM (SELECT 'Widget' AS name, '9.99' AS price) WHERE name LIKE '%{q}%'"
+    # emulate injectable products via a real table
+    db.ex("CREATE TABLE IF NOT EXISTS lab_products (name TEXT, price TEXT)")
+    if not db.one("SELECT 1 FROM lab_products LIMIT 1"):
+        db.ex("INSERT INTO lab_products (name,price) VALUES ('Widget','9.99')")
+        db.ex("INSERT INTO lab_products (name,price) VALUES ('Gadget','19.99')")
+    sql = f"SELECT name, price FROM lab_products WHERE name LIKE '%{q}%'"
+    try:
+        rows = db.q(sql)
+    except Exception as e:
+        raise HTTPError(500, "query failed", database_error=str(e), query=sql)
+    return {"results": rows, "query": sql}
+
+# ---- A05 sqli-error ----
+@route("GET", "/api/lab/sqli-error/lookup", "Lookup (error-based SQLi lab)", tag="lab", doc=False)
+def lab_sqli_error(req):
+    idv = req.query.get("id", "1")
+    db.ex("CREATE TABLE IF NOT EXISTS lab_err_secrets (value TEXT)")
+    if not db.one("SELECT 1 FROM lab_err_secrets LIMIT 1"):
+        db.ex("INSERT INTO lab_err_secrets (value) VALUES (?)", (FLAG("sqli-error"),))
+    sql = f"SELECT id FROM (SELECT {idv} AS id)"
+    try:
+        rows = db.q(sql)
+        return {"ok": True, "rows": rows}
+    except Exception as e:
+        raise HTTPError(500, "SQL error", database_error=str(e), query=sql)
+
+# ---- A05 ldap-injection ----
+@route("GET", "/api/lab/ldap-injection/search", "Directory search (LDAP injection lab)", tag="lab", doc=False)
+def lab_ldap(req):
+    uid = req.query.get("uid", "")
+    filt = f"(&(uid={uid})(ou=customers))"
+    try:
+        rows = ldap_search(filt)
+    except ValueError as e:
+        raise HTTPError(400, "LDAP filter error", detail=str(e), filter=filt)
+    # the service account's userPassword is the flag seed in simulators.DIRECTORY
+    out = {"filter": filt, "results": rows}
+    return out
+
+# ---- A05 xpath-injection ----
+@route("POST", "/api/lab/xpath-injection/login", "Employee login (XPath injection lab)", tag="lab", doc=False, body={"user": "x", "password": "x"})
+def lab_xpath(req):
+    from ..simulators import xpath_query
+    d = req.data()
+    rows, expr = xpath_query(str(d.get("user", "")), str(d.get("password", "")))
+    if rows:
+        who = rows[0]
+        out = {"authenticated": True, "xpath": f"//employee[{expr}]", "user": who.get("user")}
+        if who.get("role") == "admin" and d.get("password") != "XpathAdmin!7":
+            mark_solved(student_name(req), "xpath-injection")
+            out["flag"] = FLAG("xpath-injection"); out["solved"] = True
+        return out
+    raise HTTPError(401, "Invalid credentials", xpath=f"//employee[{expr}]")
+
+# ---- A05 el-injection ----
+@route("POST", "/api/lab/el-injection/render", "Greeting (EL injection lab)", tag="lab", doc=False, body={"expr": "${ name }"})
+def lab_el(req):
+    from ..simulators import el_eval
+    raw = str(req.data().get("expr", ""))
+    ctx = {"name": "Customer", "secret": FLAG("el-injection")}
+    m = re.search(r"\$\{(.+?)\}", raw)
+    if not m:
+        return {"rendered": raw, "note": "no ${...} found"}
+    try:
+        return {"expression": m.group(1).strip(), "result": el_eval(m.group(1), ctx)}
+    except ValueError as e:
+        raise HTTPError(400, "EL error", detail=str(e))
+
+# ---- A05 header-crlf ----
+@route("GET", "/api/lab/header-crlf/redirect", "Redirect (CRLF lab)", tag="lab", doc=False)
+def lab_crlf(req):
+    nxt = req.query.get("next", "/home")
+    crlf = "\r" in nxt or "\n" in nxt
+    out = {"redirecting_to": nxt, "crlf_detected": crlf}
+    headers = []
+    if crlf:
+        mark_solved(student_name(req), "header-crlf")
+        out["flag"] = FLAG("header-crlf"); out["solved"] = True
+    else:
+        headers = [("X-Redirect-Target", nxt)]
+    return Response(jr(out).body, 200, "application/json", headers=headers)
+
+# ---- A06 negative-amount ----
+_NEG = {}
+@route("POST", "/api/lab/negative-amount/transfer", "Transfer (negative amount lab)", tag="lab", doc=False, body={"to": "x", "amount": 10})
+def lab_neg(req):
+    s = student_name(req)
+    bal = _NEG.get(s, 100.0)
+    try:
+        amt = float(req.data().get("amount"))
+    except (TypeError, ValueError):
+        raise HTTPError(400, "amount must be numeric")
+    bal = bal - amt  # VULN: negative amount increases balance
+    _NEG[s] = bal
+    out = {"balance": round(bal, 2)}
+    if bal > 1000:
+        mark_solved(s, "negative-amount"); out["flag"] = FLAG("negative-amount"); out["solved"] = True
+    return out
+
+# ---- A06 missing-limits ----
+@route("POST", "/api/lab/missing-limits/transfer", "Transfer (missing limit lab)", tag="lab", doc=False, body={"amount": 100})
+def lab_limit(req):
+    try:
+        amt = float(req.data().get("amount"))
+    except (TypeError, ValueError):
+        raise HTTPError(400, "amount must be numeric")
+    out = {"published_limit": 5000, "transferred": amt, "status": "completed"}
+    if amt > 5000:  # VULN: limit not enforced
+        mark_solved(student_name(req), "missing-limits"); out["flag"] = FLAG("missing-limits"); out["solved"] = True
+    return out
+
+# ---- A06 workflow-bypass ----
+_WF = {}
+@route("POST", "/api/lab/workflow-bypass/apply", "Apply loan (workflow lab)", tag="lab", doc=False)
+def lab_wf_apply(req):
+    _WF[student_name(req)] = "pending"
+    return {"state": "pending", "note": "A reviewer must move it to 'review' before approval."}
+@route("POST", "/api/lab/workflow-bypass/approve", "Approve loan (workflow lab)", tag="lab", doc=False)
+def lab_wf_approve(req):
+    s = student_name(req)
+    if _WF.get(s) is None:
+        raise HTTPError(400, "Apply first")
+    # VULN: approve ignores required 'review' state
+    _WF[s] = "approved"
+    mark_solved(s, "workflow-bypass")
+    return {"state": "approved", "flag": FLAG("workflow-bypass"), "solved": True}
+
+# ---- A07 session-fixation ----
+@route("POST", "/api/lab/session-fixation/login", "Login (session fixation lab)", tag="lab", doc=False, body={"username": "wiener", "password": "peter"})
+def lab_sf_login(req):
+    d = req.data()
+    if not (d.get("username") == "wiener" and d.get("password") == "peter"):
+        raise HTTPError(401, "Invalid credentials")
+    sid = req.cookies.get("sid")  # VULN: adopt client-supplied sid instead of rotating
+    if not sid:
+        sid = "server-" + hashlib.md5(str(time.time()).encode()).hexdigest()[:8]
+    req.cookie("sid", sid)
+    return {"authenticated": True, "sid": sid, "adopted_client_sid": bool(req.cookies.get("sid"))}
+@route("GET", "/api/lab/session-fixation/whoami", "Whoami (session fixation lab)", tag="lab", doc=False)
+def lab_sf_whoami(req):
+    sid = req.cookies.get("sid", "")
+    if sid.startswith("attacker-"):  # the student fixed a known sid and it was adopted
+        mark_solved(student_name(req), "session-fixation")
+        return {"sid": sid, "authenticated": True, "flag": FLAG("session-fixation"), "solved": True}
+    return {"sid": sid, "authenticated": bool(sid)}
+
+# ---- A07 no-mfa ----
+@route("POST", "/api/lab/no-mfa/login", "Login (no-MFA lab)", tag="lab", doc=False, body={"username": "maria", "password": "pw"})
+def lab_mfa_login(req):
+    return {"token": "mfa-pending-but-usable", "mfa_required": True,
+            "note": "MFA is required but this token already works on protected endpoints."}
+@route("POST", "/api/lab/no-mfa/transfer", "Protected transfer (no-MFA lab)", tag="lab", doc=False)
+def lab_mfa_transfer(req):
+    authz = req.headers.get("Authorization", "")
+    if "mfa-pending-but-usable" in authz or req.data().get("token") == "mfa-pending-but-usable":
+        mark_solved(student_name(req), "no-mfa")  # VULN: no MFA enforcement
+        return {"transfer": "ok", "flag": FLAG("no-mfa"), "solved": True}
+    raise HTTPError(401, "Need the login token")
+
+# ---- A08 insecure-deser ----
+@route("POST", "/api/lab/insecure-deser/save", "Save cart (deser lab)", tag="lab", doc=False, body={"item": "x"})
+def lab_deser_save(req):
+    d = req.data()
+    data = {"item": d.get("item", "x"), "role": "user"}
+    token = base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
+    return {"token": token, "note": "This token has NO signature. Restore trusts it."}
+@route("POST", "/api/lab/insecure-deser/restore", "Restore cart (deser lab)", tag="lab", doc=False, body={"token": "..."})
+def lab_deser_restore(req):
+    tok = str(req.data().get("token", ""))
+    try:
+        data = json.loads(_unb64u(tok))
+    except Exception:
+        raise HTTPError(400, "Malformed token")
+    out = {"restored": data}
+    if str(data.get("role")) == "admin" or data.get("admin") is True:  # VULN: trusted, no integrity
+        mark_solved(student_name(req), "insecure-deser"); out["flag"] = FLAG("insecure-deser"); out["solved"] = True
+    return out
+
+# ---- A08 client-trust ----
+@route("POST", "/api/lab/client-trust/checkout", "Checkout (client trust lab)", tag="lab", doc=False, body={"item": "tv", "price": 999})
+def lab_client_trust(req):
+    d = req.data()
+    try:
+        price = float(d.get("price"))
+    except (TypeError, ValueError):
+        raise HTTPError(400, "price must be numeric")
+    out = {"item": d.get("item"), "charged": price}  # VULN: trusts client price
+    if price <= 0:
+        mark_solved(student_name(req), "client-trust"); out["flag"] = FLAG("client-trust"); out["solved"] = True
+    return out
+
+# ---- A09 log-injection ----
+@route("POST", "/api/lab/log-injection/event", "Client event (log injection lab)", tag="lab", doc=False, body={"event": "x"})
+def lab_loginj(req):
+    event = str(req.data().get("event", ""))
+    crlf = "\n" in event or "\r" in event
+    out = {"logged": True, "crlf_detected": crlf}
+    if crlf:  # VULN: unsanitised log write
+        mark_solved(student_name(req), "log-injection"); out["flag"] = FLAG("log-injection"); out["solved"] = True
+    return out
+
+# ---- A10 stacktrace-leak ----
+@route("GET", "/api/lab/stacktrace-leak/divide", "Divide (stack trace lab)", tag="lab", doc=False)
+def lab_stack(req):
+    a = req.query.get("a", "1"); b = req.query.get("b", "1")
+    try:
+        res = float(a) / float(b)
+        return {"result": res}
+    except ZeroDivisionError:
+        # VULN: verbose trace leaks the flag in context
+        raise HTTPError(500, "ZeroDivisionError: float division by zero",
+                        trace=["divide(a,b)", "float(a)/float(b)"], context={"flag": FLAG("stacktrace-leak")})
+
+# ---- A10 rollback-fail ----
+@route("POST", "/api/lab/rollback-fail/pay", "Payment (rollback lab)", tag="lab", doc=False, body={"amount": 50, "fail_after_debit": True})
+def lab_rollback(req):
+    s = student_name(req)
+    d = req.data()
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "rollback-fail", "debit", "debited", now()))
+    if d.get("fail_after_debit", True):  # VULN: credit never happens, no rollback
+        raise HTTPError(502, "Simulated gateway timeout after debit", state="debited_not_credited")
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "rollback-fail", "credit", "credited", now()))
+    return {"status": "completed"}
+@route("GET", "/api/lab/rollback-fail/reconcile", "Reconcile (rollback lab)", tag="lab", doc=False)
+def lab_rollback_rec(req):
+    s = student_name(req)
+    debits = db.one("SELECT COUNT(*) AS n FROM challenge_events WHERE student=? AND challenge_id='rollback-fail' AND kind='debit'", (s,))["n"]
+    credits = db.one("SELECT COUNT(*) AS n FROM challenge_events WHERE student=? AND challenge_id='rollback-fail' AND kind='credit'", (s,))["n"]
+    inconsistent = debits > credits
+    out = {"debits": debits, "credits": credits, "inconsistent": inconsistent}
+    if inconsistent:
+        mark_solved(s, "rollback-fail"); out["flag"] = FLAG("rollback-fail"); out["solved"] = True
+    return out

@@ -98,7 +98,7 @@ function AcademyHome() {
     Object.keys(byCat).sort().map((cat) => h("div", { key: cat, className: "cat-group" },
       h("h3", { className: "cat-group-title" }, cat + " - " + (OWASP_NAMES[cat] || "")),
       h("div", { className: "vuln-grid" }, byCat[cat].map((c) => h("a", {
-        key: c.id, className: "vuln-card", href: "#/academy/" + c.id,
+        key: c.id, className: "vuln-card", href: "#/lab/" + c.id,
       },
         h("div", { className: "vuln-card-top" }, diffBadge(c.difficulty), statusChip(c.status)),
         h("div", { className: "vuln-card-name" }, c.title),

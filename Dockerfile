@@ -10,7 +10,6 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ backend/
-COPY internal/ internal/
 COPY frontend/ frontend/
 COPY run.py .
 COPY __init__.py .
@@ -22,7 +21,7 @@ ENV LAB_DATA_DIR=/data \
     BIND_HOST=0.0.0.0 \
     PORT=8000 \
     VULNBANK_DEBUG=1 \
-    EMBED_INTERNAL_SERVICE=0
+    INSTRUCTOR_KEY=instructor-demo-key
 
 EXPOSE 8000
 VOLUME ["/data"]

@@ -61,6 +61,14 @@ cannot set it.
 | idor-mass-assign | A01 | Vertical Privilege Escalation (Mass Assignment) | auto |
 | auth-enum-reset | A07 | Username Enumeration + Weak Reset | auto |
 | race-coupon | A06 | Race Condition - Coupon Double-Spend | auto |
+| misconfig-debug | A02 | Security Misconfiguration - Exposed Debug Endpoint | flag |
+| supply-depconfusion | A03 | Software Supply Chain - Dependency Confusion | flag |
+| crypto-md5 | A04 | Cryptographic Failures - Crack a Weak Hash | flag |
+| integrity-webhook | A08 | Data Integrity - Forge an Unverified Webhook | auto |
+| logging-bypass | A09 | Logging Failures - Attack Without a Trace | auto |
+| exception-failopen | A10 | Exceptional Conditions - Fail-Open Auth | auto |
+
+All 10 OWASP Top 10:2025 categories are covered (21 challenges total).
 
 More can be added by appending to `backend/challenges.py` (metadata + solution)
 and `backend/modules/challenge_labs.py` (the vulnerable endpoint + the

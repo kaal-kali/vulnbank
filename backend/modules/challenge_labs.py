@@ -412,3 +412,118 @@ def race_balance(req):
     s = student_name(req)
     credits = db.one("SELECT COUNT(*) AS n FROM challenge_events WHERE student=? AND challenge_id='race-coupon' AND kind='redeem'", (s,))["n"]
     return {"balance": credits * 50, "redemptions": credits}
+
+
+# ================================================================= A02 misconfig: debug endpoint
+@route("GET", "/api/lab/misconfig-debug/debug", "Exposed debug endpoint (misconfig lab)", tag="lab", doc=False)
+def misconfig_debug(req):
+    # VULN: unauthenticated debug surface dumps internal config incl. a secret
+    mark_solved(student_name(req), "misconfig-debug")  # discovering it is the objective
+    return {"debug": True, "env": "production", "config": {
+        "db": "sqlite:///lab.db", "jwt_secret": "leaked-123", "flag": FLAG("misconfig-debug")}}
+
+
+# ================================================================= A03 dependency confusion
+@route("GET", "/api/lab/supply-depconfusion/resolve", "Package resolver (dependency confusion lab)", tag="lab", doc=False)
+def supply_resolve(req):
+    name = req.query.get("name", "")
+    registries = {"vulnbank-internal": {"vb-internal-utils": "1.2.0"},
+                  "community-mirror (untrusted)": {"vb-internal-utils": "99.0.0"}}
+    cands = [(repo, pk[name]) for repo, pk in registries.items() if name in pk]
+    if not cands:
+        raise HTTPError(404, "Package not found")
+    # VULN: highest version wins across trust boundaries
+    best = max(cands, key=lambda c: tuple(int(x) for x in c[1].split(".")))
+    out = {"name": name, "candidates": [{"repo": r, "version": v} for r, v in cands],
+           "resolved": {"repo": best[0], "version": best[1]}}
+    if "untrusted" in best[0]:
+        mark_solved(student_name(req), "supply-depconfusion")
+        out["flag"] = FLAG("supply-depconfusion")
+    return out
+
+
+# ================================================================= A04 weak hash crack
+@route("GET", "/api/lab/crypto-md5/dump", "Leaked password hashes (weak crypto lab)", tag="lab", doc=False)
+def crypto_dump(req):
+    # admin password is 'sunshine' (a common wordlist entry); flag is that word
+    return {"note": "Leaked users table (unsalted MD5).", "users": [
+        {"username": "admin", "md5": hashlib.md5(b"sunshine").hexdigest()},
+        {"username": "bob", "md5": hashlib.md5(b"qwerty").hexdigest()},
+    ]}
+
+
+# ================================================================= A08 unverified webhook
+@route("POST", "/api/lab/integrity-webhook/notify", "Payment webhook (integrity lab)", tag="lab", doc=False,
+       body={"event": "payment.succeeded", "account": "you", "amount": 5000})
+def integrity_webhook(req):
+    d = req.data()
+    sig = req.headers.get("X-Signature", "")
+    s = student_name(req)
+    # VULN: signature never verified; amount trusted
+    credited = 0
+    if d.get("event") == "payment.succeeded":
+        credited = float(d.get("amount", 0) or 0)
+        db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+              (s, "integrity-webhook", "credit", f"amount={credited}", now()))
+    total = sum(float((r["detail"] or "amount=0").split("=")[1]) for r in
+                db.q("SELECT detail FROM challenge_events WHERE student=? AND challenge_id='integrity-webhook' AND kind='credit'", (s,)))
+    out = {"received": True, "signature_present": bool(sig), "signature_verified": False, "balance": total}
+    if total > 1000:
+        mark_solved(s, "integrity-webhook")
+        out["flag"] = FLAG("integrity-webhook"); out["solved"] = True
+    return out
+
+
+# ================================================================= A09 logging failures
+@route("POST", "/api/lab/logging-bypass/promote", "Silent privilege change (logging lab)", tag="lab", doc=False)
+def logging_promote(req):
+    # VULN: privileged action performed with NO audit log entry
+    s = student_name(req)
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "logging-bypass", "promote_silent", "role->admin (unlogged)", now()))
+    return {"promoted": True, "role": "admin", "note": "No audit entry was written for this action."}
+
+
+@route("POST", "/api/lab/logging-bypass/log", "Client log sink (log-injection lab)", tag="lab", doc=False,
+       body={"event": "something happened"})
+def logging_sink(req):
+    s = student_name(req)
+    event = str(req.data().get("event", ""))
+    # VULN: raw text written to the log; CRLF forges extra lines
+    has_crlf = "\n" in event or "\r" in event
+    db.ex("INSERT INTO challenge_events (student,challenge_id,kind,detail,created_at) VALUES (?,?,?,?,?)",
+          (s, "logging-bypass", "client_log", event[:300], now()))
+    out = {"logged": True, "crlf_detected": has_crlf}
+    if has_crlf:
+        mark_solved(s, "logging-bypass")
+        out["flag"] = FLAG("logging-bypass"); out["solved"] = True
+    return out
+
+
+@route("GET", "/api/lab/logging-bypass/audit", "Audit log view (logging lab)", tag="lab", doc=False)
+def logging_audit(req):
+    s = student_name(req)
+    rows = db.q("SELECT kind, detail, created_at FROM challenge_events WHERE student=? AND challenge_id='logging-bypass' AND kind!='solved'", (s,))
+    # the silent promotion is intentionally absent from any "security" view
+    return {"audit_entries": [r for r in rows if r["kind"] == "client_log"],
+            "note": "Privileged actions like promote are NOT recorded here."}
+
+
+# ================================================================= A10 fail-open auth
+@route("GET", "/api/lab/exception-failopen/resource", "Protected resource (fail-open lab)", tag="lab", doc=False)
+def failopen_resource(req):
+    authz = req.headers.get("Authorization", "")
+    try:
+        if not authz:
+            raise ValueError("missing header")
+        ok = authz.strip() == "Bearer good"
+    except Exception:
+        ok = True  # VULN: fail-open
+    if not ok:
+        raise HTTPError(401, "Unauthorized")
+    out = {"access": "granted"}
+    # solved when access granted WITHOUT the valid token (i.e. via the fail-open path)
+    if authz.strip() != "Bearer good":
+        mark_solved(student_name(req), "exception-failopen")
+        out["flag"] = FLAG("exception-failopen"); out["solved"] = True
+    return out

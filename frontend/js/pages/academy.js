@@ -1,9 +1,9 @@
 /* VulnBank Academy: hands-on challenge portal.
  *
  * Routes (hash):
- *   #/academy                      challenge catalogue (grouped by OWASP category)
- *   #/academy/<id>                 a single challenge workspace (3-pane lab UI)
- *   #/academy/instructor           instructor dashboard (key-gated)
+ *   #/                 challenge catalogue (grouped by OWASP category)
+ *   #/lab/<id>         a single challenge workspace (3-pane lab UI)
+ *   #/instructor       instructor dashboard (key-gated)
  *
  * A challenge is completed ONLY by the backend: the student performs the exploit
  * (auto-verified labs) or submits a recovered flag (/submit validates server-side).
@@ -45,6 +45,41 @@ const OWASP_NAMES = {
   A08: "Software or Data Integrity Failures", A09: "Security Logging and Alerting Failures",
   A10: "Mishandling of Exceptional Conditions",
 };
+
+// small stat card (previously in the removed dashboard.js)
+function StatCard(props) {
+  return h("div", { className: "stat-card" },
+    h("div", { className: "stat-label" }, props.label),
+    h("div", { className: "stat-value" }, props.value),
+    props.sub && h("div", { className: "stat-sub" }, props.sub));
+}
+
+// persistent left sidebar for the labs-only app: a per-category index of labs.
+function LabsSidebar(props) {
+  const [data, setData] = useState(null);
+  useEffect(() => { Academy.api("GET", "/api/challenges").then((r) => setData(r.data)); }, []);
+  const cats = {};
+  if (data) (data.challenges || []).forEach((c) => { (cats[c.owasp] = cats[c.owasp] || []).push(c); });
+  const activeLab = (location.hash.match(/#\/lab\/([^/]+)/) || [])[1];
+  return h("nav", { className: "owasp-sidebar" },
+    h("a", { href: "#/", className: "brand", style: { textDecoration: "none" } },
+      h("span", { className: "brand-mark" }, "VB"), h("span", null, "VulnBank Academy")),
+    h("a", { href: "#/", className: "owasp-nav-link" + (props.active === "home" && !activeLab ? " active" : "") },
+      h("span", { className: "nav-icon" }, "\u2302"), "All labs"),
+    h("a", { href: "#/instructor", className: "owasp-nav-link" + (props.active === "instructor" ? " active" : "") },
+      h("span", { className: "nav-icon" }, "\u2699"), "Instructor dashboard"),
+    data && Object.keys(cats).sort().map((cat) => h("div", { key: cat },
+      h("div", { className: "owasp-nav-section" }, cat + " \u00b7 " + (OWASP_NAMES[cat] || "")),
+      cats[cat].map((c) => h("a", {
+        key: c.id, href: "#/lab/" + c.id,
+        className: "owasp-nav-link" + (activeLab === c.id ? " active" : ""),
+        title: c.title,
+      }, h("span", { className: "owasp-code", style: c.status === "solved" ? { background: "#1d6b3f" } : null },
+          c.status === "solved" ? "\u2713" : c.owasp.slice(1)),
+         h("span", { className: "owasp-nav-name" }, c.title))))),
+    h("div", { className: "sidebar-footer" }, h("div", { className: "lab-badge" }, "INTENTIONALLY VULNERABLE LAB")),
+  );
+}
 
 function diffBadge(d) {
   const color = { apprentice: "#2e9e5b", practitioner: "#e0a800", expert: "#d64545" }[d] || "#64748b";
@@ -98,7 +133,7 @@ function AcademyHome() {
     Object.keys(byCat).sort().map((cat) => h("div", { key: cat, className: "cat-group" },
       h("h3", { className: "cat-group-title" }, cat + " - " + (OWASP_NAMES[cat] || "")),
       h("div", { className: "vuln-grid" }, byCat[cat].map((c) => h("a", {
-        key: c.id, className: "vuln-card", href: "#/academy/" + c.id,
+        key: c.id, className: "vuln-card", href: "#/lab/" + c.id,
       },
         h("div", { className: "vuln-card-top" }, diffBadge(c.difficulty), statusChip(c.status)),
         h("div", { className: "vuln-card-name" }, c.title),
@@ -148,7 +183,7 @@ function ChallengeWorkspace(props) {
 
   return h("div", { className: "owasp-content lab-workspace" },
     h("div", { className: "detail-breadcrumb" },
-      h("a", { href: "#/academy" }, "Academy"), " / ",
+      h("a", { href: "#/" }, "All labs"), " / ",
       h("span", null, c.owasp + " - " + (OWASP_NAMES[c.owasp] || "")), " / ", h("span", null, c.title)),
     h("div", { className: "lab-mode-switch" },
       h("button", { className: "btn small " + (mode === "student" ? "primary" : "secondary"), onClick: () => setMode("student") }, "Student mode"),

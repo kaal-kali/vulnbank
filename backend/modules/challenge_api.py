@@ -163,8 +163,12 @@ def _validate_extracted(cid, submitted):
     if cid == "sqli-blind":
         row = db.one("SELECT secret_note, password FROM challenge_users WHERE challenge_id=? AND username='administrator'", (cid,))
         return bool(row) and submitted in (row["secret_note"], row["password"])
-    if cid in ("cmd-injection", "ssti-greeting", "xxe-invoice", "idor-statement"):
+    if cid in ("cmd-injection", "ssti-greeting", "xxe-invoice", "idor-statement",
+               "misconfig-debug", "supply-depconfusion"):
         return submitted == challenges.flag_for(cid)
+    if cid == "crypto-md5":
+        # the "flag" is the cracked plaintext of the admin's unsalted MD5
+        return submitted.strip().lower() == "sunshine"
     return False
 
 

@@ -438,6 +438,156 @@ _c(
     },
 )
 
+_c(
+    id="misconfig-debug", owasp="A02", title="Security Misconfiguration - Exposed Debug Endpoint", difficulty="apprentice",
+    objective="Find an unauthenticated endpoint that leaks secrets and recover the flag.",
+    scenario="A developer left a debug surface enabled in production. It returns internal configuration to anyone.",
+    target="/api/lab/misconfig-debug/... (discover the debug path)",
+    starting="No credentials. Common debug paths: /debug, /info, /status, /config.",
+    task="Locate the debug endpoint, read the leaked configuration, and submit the flag it contains.",
+    hints=[
+        "Content-discovery/forced-browsing finds undocumented endpoints.",
+        "Try /api/lab/misconfig-debug/debug.",
+        "The response includes a 'flag' field in its config dump.",
+    ],
+    verify="flag",
+    solution={
+        "root_cause": "Debug endpoint shipped enabled; dumps config incl. secrets.",
+        "vuln_code": "return {'debug': True, 'config': {...secrets...}}",
+        "methodology": "Discover the path, read the dump.",
+        "burp": "Content discovery against /api/lab/misconfig-debug/*.",
+        "payload": "GET /api/lab/misconfig-debug/debug",
+        "remediation": "Remove debug endpoints from production builds.",
+        "secure_code": "if not DEBUG: raise HTTPError(404)",
+        "walkthrough": "The debug endpoint returns a config object containing the flag.",
+    },
+)
+
+_c(
+    id="supply-depconfusion", owasp="A03", title="Software Supply Chain - Dependency Confusion", difficulty="practitioner",
+    objective="Show that package resolution trusts an untrusted public mirror over the private registry.",
+    scenario="A build resolver picks the highest version across registries. A public mirror advertises an inflated version of an internal package.",
+    target="/api/lab/supply-depconfusion/resolve?name=",
+    starting="The internal package is 'vb-internal-utils'.",
+    task="Resolve the internal package so the untrusted mirror wins; the response reveals the flag.",
+    hints=[
+        "Resolve the internal package name.",
+        "Compare the candidate versions across repositories.",
+        "GET /api/lab/supply-depconfusion/resolve?name=vb-internal-utils",
+    ],
+    verify="flag",
+    solution={
+        "root_cause": "Highest-version-wins across trust boundaries.",
+        "vuln_code": "best = max(candidates, key=version)",
+        "methodology": "Request the internal name; the mirror's 99.x wins.",
+        "burp": "GET the resolve endpoint, read resolved repo.",
+        "payload": "name=vb-internal-utils",
+        "remediation": "Pin internal names to the private registry.",
+        "secure_code": "if name in INTERNAL: return INTERNAL[name]",
+        "walkthrough": "Because the untrusted mirror advertises a higher version, it is chosen and the flag is returned.",
+    },
+)
+
+_c(
+    id="crypto-md5", owasp="A04", title="Cryptographic Failures - Crack a Weak Hash", difficulty="apprentice",
+    objective="Recover a plaintext password from a leaked unsalted MD5 hash.",
+    scenario="A leaked user table stores passwords as unsalted MD5. Crack the admin's hash.",
+    target="/api/lab/crypto-md5/dump  (returns the leaked hashes)",
+    starting="The admin password is a common dictionary word.",
+    task="Crack the admin's MD5 hash offline and submit the recovered password.",
+    hints=[
+        "The dump gives you username + md5 hex.",
+        "Unsalted MD5 is trivially reversed with a wordlist / online rainbow table.",
+        "hashcat -m 0, or compute md5 of common words until it matches.",
+    ],
+    verify="flag",
+    solution={
+        "root_cause": "Unsalted MD5 password storage.",
+        "vuln_code": "md5(pw)",
+        "methodology": "Dictionary/rainbow crack the hash.",
+        "burp": "N/A; offline cracking (hashcat/john).",
+        "payload": "md5('sunshine') == the admin hash",
+        "remediation": "bcrypt/argon2id with per-user salt.",
+        "secure_code": "bcrypt.hashpw(pw, gensalt())",
+        "walkthrough": "The admin hash is md5('sunshine'); submit 'sunshine'.",
+    },
+)
+
+_c(
+    id="integrity-webhook", owasp="A08", title="Data Integrity - Forge an Unverified Webhook", difficulty="practitioner",
+    objective="Forge a payment webhook that the server accepts without signature verification.",
+    scenario="A payment provider webhook credits an account. The signature is logged but never checked.",
+    target="/api/lab/integrity-webhook/notify (POST)",
+    starting="Sending a 'payment.succeeded' event for your account credits it with no valid signature.",
+    task="Forge a webhook that credits your account over 1000; the server returns the flag.",
+    hints=[
+        "The X-Signature header is not validated.",
+        "Send event=payment.succeeded with a large amount.",
+        '{"event":"payment.succeeded","account":"you","amount":5000}',
+    ],
+    verify="auto",
+    solution={
+        "root_cause": "Webhook signature logged, never verified; amount trusted.",
+        "vuln_code": "ok = bool(sig)  # never compared",
+        "methodology": "POST a fabricated event with any/no signature.",
+        "burp": "Repeater: craft the JSON, omit/garbage the signature.",
+        "payload": '{"event":"payment.succeeded","account":"you","amount":5000}',
+        "remediation": "HMAC-verify the raw body before processing.",
+        "secure_code": "if not compare_digest(expected, sig): reject",
+        "walkthrough": "The unverified webhook credits your account; crossing 1000 awards the flag.",
+    },
+)
+
+_c(
+    id="logging-bypass", owasp="A09", title="Logging Failures - Attack Without a Trace", difficulty="apprentice",
+    objective="Demonstrate that a sensitive action produces no audit log, then forge a misleading log entry.",
+    scenario="An admin action endpoint performs privileged operations but never logs them, and a client log sink accepts raw text.",
+    target="/api/lab/logging-bypass/promote (POST), /log (POST), /audit (GET)",
+    starting="Promote yourself to admin, then check the audit log - the escalation is invisible.",
+    task="Escalate silently, then inject a forged log line via the log sink; the server detects the CRLF injection and returns the flag.",
+    hints=[
+        "The promote action writes no audit entry.",
+        "The /log sink writes your text verbatim (newlines included).",
+        'Send a log event containing a CRLF that fakes a second log line.',
+    ],
+    verify="auto",
+    solution={
+        "root_cause": "Missing audit logging + unsanitised log sink (log injection).",
+        "vuln_code": "write(f'{ts} {event}')  # no CRLF stripping",
+        "methodology": "Promote silently, then inject \\r\\n + a fake line.",
+        "burp": "POST /log with event containing %0d%0a and a forged entry.",
+        "payload": '{"event":"ok\\n2099-01-01 actor=admin action=login detail=forged"}',
+        "remediation": "Log every privileged action; escape CR/LF; structured logs.",
+        "secure_code": "detail.replace('\\n','\\\\n'); audit(actor, action)",
+        "walkthrough": "The forged line proves log injection; the server detects it and awards the flag.",
+    },
+)
+
+_c(
+    id="exception-failopen", owasp="A10", title="Exceptional Conditions - Fail-Open Auth", difficulty="apprentice",
+    objective="Reach a protected resource by making the auth check throw.",
+    scenario="A guard grants access when its verification code raises an exception (fail-open).",
+    target="/api/lab/exception-failopen/resource (send a malformed/missing token)",
+    starting="A valid token looks like 'Bearer good'. Malformed input makes the check error out.",
+    task="Trigger the fail-open path with no/garbage token and read the flag.",
+    hints=[
+        "What happens if the Authorization header is missing or malformed?",
+        "The except branch sets access = granted.",
+        "Send no Authorization header at all.",
+    ],
+    verify="auto",
+    solution={
+        "root_cause": "except branch defaults to allow.",
+        "vuln_code": "try: ok = verify(tok)\nexcept: ok = True",
+        "methodology": "Make verify() throw (omit/garble the token).",
+        "burp": "Repeater: remove the Authorization header.",
+        "payload": "GET /api/lab/exception-failopen/resource  (no auth header)",
+        "remediation": "Fail closed on any exception.",
+        "secure_code": "except: ok = False",
+        "walkthrough": "The missing header makes the verifier throw; the fail-open except grants access and returns the flag.",
+    },
+)
+
 BY_ID = {c["id"]: c for c in CHALLENGES}
 
 

@@ -191,6 +191,7 @@ function ChallengeWorkspace(props) {
             h("li", null, "Modify parameters / headers / cookies / body to probe the vulnerability."),
             h("li", null, "Observe responses; when you meet the objective, recover the FLAG."),
             h("li", null, "Submit the flag on the right. The server validates it."))),
+        (c.id === "jwt-none" || c.id === "hardcoded-key") && h(JwtTool, { challenge: c }),
         h("div", { className: "quick-runner" },
           h("h4", null, "Quick request runner (optional)"),
           h(LabRunner, { challenge: c }))),
@@ -256,6 +257,83 @@ function guessPath(c) {
   // derive a sensible default request path from the challenge's target string
   const m = (c.target || "").match(/\/api\/lab\/[^\s()]+/);
   return m ? m[0].replace(/\{id\}/, "1") : "/api/lab/" + c.id + "/";
+}
+
+// ----------------------------------------------------------- JWT tool
+// Real JWT workflow for the JWT labs: fetch an actual token, show it (copyable),
+// decode header+payload into EDITABLE fields, re-encode a modified copy, and send
+// it to the protected endpoint. The student forges the token themselves; the
+// server validates. Nothing is pre-solved.
+function b64urlDecode(s) {
+  try { return atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(s.length + (4 - s.length % 4) % 4, "=")); }
+  catch (e) { return ""; }
+}
+function b64urlEncode(s) { return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+
+function JwtTool(props) {
+  const c = props.challenge;
+  const tokenPath = c.id === "hardcoded-key" ? "/api/lab/hardcoded-key/token" : "/api/lab/jwt-none/token";
+  const protectedPath = c.id === "hardcoded-key" ? "/api/lab/hardcoded-key/verify" : "/api/lab/jwt-none/admin";
+  const [token, setToken] = useState("");
+  const [header, setHeader] = useState("");
+  const [payload, setPayload] = useState("");
+  const [sig, setSig] = useState("");
+  const [forged, setForged] = useState("");
+  const [resp, setResp] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  async function getToken() {
+    const r = await Academy.api("GET", tokenPath);
+    const t = (r.data && r.data.token) || "";
+    setToken(t);
+    const parts = t.split(".");
+    setHeader(b64urlDecode(parts[0] || ""));
+    setPayload(b64urlDecode(parts[1] || ""));
+    setSig(parts[2] || "");
+    setForged(t);
+    setResp(null);
+  }
+  function rebuild() {
+    // re-encode the EDITED header+payload into a new token (a copy the student forges)
+    const h2 = b64urlEncode(header || "{}");
+    const p2 = b64urlEncode(payload || "{}");
+    setForged(h2 + "." + p2 + "." + sig);
+  }
+  function copyToken() {
+    try { navigator.clipboard && navigator.clipboard.writeText(token); } catch (e) {}
+    setCopied(true); setTimeout(() => setCopied(false), 1200);
+  }
+  async function sendForged(viaHeader) {
+    let r;
+    if (c.id === "hardcoded-key") {
+      r = await Academy.api("POST", protectedPath, { token: forged });
+    } else if (viaHeader) {
+      const res = await fetch(protectedPath, { method: "GET", credentials: "include",
+        headers: Object.assign(Academy.headers(), { Authorization: "Bearer " + forged }) });
+      r = { status: res.status, data: await res.json().catch(() => ({})) };
+    }
+    setResp(r);
+  }
+
+  return h("div", { className: "jwt-tool" },
+    h("h4", null, "JWT workbench"),
+    h("p", { className: "hint" }, "Get a real token, inspect it, edit a copy, and send it to the protected endpoint. (You can also do all this in Burp.)"),
+    h("button", { className: "btn small primary", onClick: getToken }, "1. Get a real token"),
+    token && h("div", null,
+      h("label", null, "Issued token (click to select, then copy)"),
+      h("textarea", { className: "jwt-token", readonly: true, value: token, rows: 2, onFocus: (e) => e.target.select && e.target.select() }),
+      h("button", { className: "btn small secondary", onClick: copyToken }, copied ? "Copied!" : "Copy token"),
+      h("label", null, "2. Header (editable)"),
+      h("textarea", { value: header, onInput: (e) => setHeader(e.target.value), rows: 2 }),
+      h("label", null, "Payload (editable)"),
+      h("textarea", { value: payload, onInput: (e) => setPayload(e.target.value), rows: 3 }),
+      h("label", null, "Signature segment (editable)"),
+      h("input", { value: sig, onInput: (e) => setSig(e.target.value) }),
+      h("button", { className: "btn small secondary", onClick: rebuild }, "3. Rebuild forged token"),
+      h("label", null, "Forged token (copy)"),
+      h("textarea", { className: "jwt-token", value: forged, onInput: (e) => setForged(e.target.value), rows: 2 }),
+      h("button", { className: "btn small primary", onClick: () => sendForged(true) }, "4. Send to protected endpoint"),
+      resp && h("pre", { className: "code-block runner-out" }, JSON.stringify(resp, null, 2))));
 }
 
 // ----------------------------------------------------------- instructor dashboard

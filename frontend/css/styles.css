@@ -163,3 +163,9 @@ textarea { min-height: 80px; }
 .lab-right h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #0b2545; }
 
 @media (max-width: 1000px) { .lab-grid { grid-template-columns: 1fr; } }
+
+/* JWT workbench */
+.jwt-tool { margin-top: 14px; background: #f6f9fd; border: 1px solid #e1e6ec; border-radius: 8px; padding: 12px 14px; }
+.jwt-tool h4 { margin: 0 0 6px; font-size: 13px; color: var(--navy); }
+.jwt-tool label { display: block; font-size: 11px; color: #64748b; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: 0.03em; }
+.jwt-token { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; word-break: break-all; }
